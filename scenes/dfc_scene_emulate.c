@@ -57,6 +57,8 @@ void dfc_scene_emulate_on_enter(void* context) {
         return;
     }
 
+    dfc->nfc = nfc_alloc();
+
     // One authority for anticollision, shared with the scripted sessions: the
     // credential's random ID, ATS, SAK and ATQA where it states them, the
     // built-in defaults where it does not.
@@ -200,6 +202,10 @@ void dfc_scene_emulate_on_exit(void* context) {
     if(dfc->radio_tx_buffer) {
         bit_buffer_free(dfc->radio_tx_buffer);
         dfc->radio_tx_buffer = NULL;
+    }
+    if(dfc->nfc) {
+        nfc_free(dfc->nfc);
+        dfc->nfc = NULL;
     }
     dfc_log_memory("after emulator stop");
 

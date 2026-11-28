@@ -12,6 +12,7 @@ void dfc_scene_read_on_enter(void* context) {
     popup_set_header(popup, "Reading", 68, 30, AlignLeft, AlignTop);
     popup_set_icon(popup, 0, 3, &I_RFIDDolphinReceive_97x61);
 
+    dfc->nfc = nfc_alloc();
     dfc->poller = nfc_poller_alloc(dfc->nfc, NfcProtocolIso14443_4a);
     if(!dfc->poller) {
         popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
@@ -53,6 +54,10 @@ void dfc_scene_read_on_exit(void* context) {
         nfc_poller_stop(dfc->poller);
         nfc_poller_free(dfc->poller);
         dfc->poller = NULL;
+    }
+    if(dfc->nfc) {
+        nfc_free(dfc->nfc);
+        dfc->nfc = NULL;
     }
 
     // Clear view

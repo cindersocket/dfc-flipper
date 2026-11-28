@@ -24,10 +24,24 @@ static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadSta
 
 static void dfc_scene_file_select_callback(void* context) {
     Dfc* dfc = context;
+    view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventFileSelected);
+}
+
+static void dfc_scene_file_select_close_browser(Dfc* dfc) {
+    if(!dfc->file_browser) return;
+    file_browser_stop(dfc->file_browser);
+    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
+    file_browser_free(dfc->file_browser);
+    dfc->file_browser = NULL;
+}
+
+static void dfc_scene_file_select_load(Dfc* dfc) {
     DfcCredential* dfc_credential = dfc->credential;
 
-    // Either encoding may be selected: text is compiled on load, binary is fed
-    // to the emulator as it stands.
+    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewLoading);
+    dfc_scene_file_select_close_browser(dfc);
+
+    // Either encoding may be selected.
     if(!furi_string_end_with(dfc_credential_storage_load_path(), DFC_APP_EXTENSION) &&
        !furi_string_end_with(dfc_credential_storage_load_path(), DFC_BINARY_EXTENSION)) {
         dfc_credential_clear(dfc_credential);
@@ -53,8 +67,10 @@ static void dfc_scene_file_select_callback(void* context) {
 }
 
 bool dfc_scene_file_select_on_event(void* context, SceneManagerEvent event) {
-    UNUSED(context);
-    UNUSED(event);
+    if(event.type == SceneManagerEventTypeCustom && event.event == DfcCustomEventFileSelected) {
+        dfc_scene_file_select_load(context);
+        return true;
+    }
     return false;
 }
 
@@ -62,6 +78,9 @@ void dfc_scene_file_select_on_enter(void* context) {
     Dfc* dfc = context;
     FuriString* path = furi_string_alloc_set(STORAGE_APP_DATA_PATH_PREFIX);
 
+    dfc->file_browser = file_browser_alloc(dfc_credential_storage_load_path());
+    view_dispatcher_add_view(
+        dfc->view_dispatcher, DfcViewFileBrowser, file_browser_get_view(dfc->file_browser));
     file_browser_configure(
         dfc->file_browser,
         DFC_APP_EXTENSION "|" DFC_BINARY_EXTENSION,
@@ -79,5 +98,5 @@ void dfc_scene_file_select_on_enter(void* context) {
 
 void dfc_scene_file_select_on_exit(void* context) {
     Dfc* dfc = context;
-    file_browser_stop(dfc->file_browser);
+    dfc_scene_file_select_close_browser(dfc);
 }

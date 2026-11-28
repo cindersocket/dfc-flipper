@@ -111,8 +111,6 @@ Dfc* dfc_alloc() {
     view_dispatcher_set_navigation_event_callback(dfc->view_dispatcher, dfc_back_event_callback);
     view_dispatcher_set_tick_event_callback(dfc->view_dispatcher, dfc_tick_event_callback, 100);
 
-    dfc->nfc = nfc_alloc();
-
     // Nfc device
     dfc->nfc_device = nfc_device_alloc();
     nfc_device_set_loading_callback(dfc->nfc_device, dfc_show_loading_popup, dfc);
@@ -154,11 +152,6 @@ Dfc* dfc_alloc() {
     dfc_credential_storage_init();
     dfc->credential = dfc_credential_alloc();
 
-    // File Browser
-    dfc->file_browser = file_browser_alloc(dfc_credential_storage_load_path());
-    view_dispatcher_add_view(
-        dfc->view_dispatcher, DfcViewFileBrowser, file_browser_get_view(dfc->file_browser));
-
     return dfc;
 }
 
@@ -184,7 +177,7 @@ void dfc_free(Dfc* dfc) {
 
     dfc_hardware_profile_write(dfc);
 
-    nfc_free(dfc->nfc);
+    if(dfc->nfc) nfc_free(dfc->nfc);
 
     // Nfc device
     nfc_device_free(dfc->nfc_device);
@@ -214,9 +207,11 @@ void dfc_free(Dfc* dfc) {
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
     widget_free(dfc->widget);
 
-    // File Browser
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
-    file_browser_free(dfc->file_browser);
+    if(dfc->file_browser) {
+        file_browser_stop(dfc->file_browser);
+        view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
+        file_browser_free(dfc->file_browser);
+    }
 
     // View Dispatcher
     view_dispatcher_free(dfc->view_dispatcher);
