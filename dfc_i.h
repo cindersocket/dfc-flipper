@@ -45,6 +45,8 @@ enum DfcCustomEvent {
     DfcCustomEventAppSelected,
     DfcCustomEventAuthenticated,
     DfcCustomEventFileRequested,
+    // The file picker reported a choice, which is loaded once the picker is done
+    DfcCustomEventFileSelected,
     // A CLI line of the development link waits
     DfcCustomEventLoopback,
 };
@@ -65,7 +67,7 @@ typedef struct {
     Loading* loading;
     TextInput* text_input;
     Widget* widget;
-    FileBrowser* file_browser;
+    FileBrowser* file_browser; // Only while the list of files is shown
 
     Nfc* nfc; // Only while a scene uses the radio
     DfcCardHost card;

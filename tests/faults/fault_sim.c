@@ -41,6 +41,7 @@ static unsigned cards_loaded;
 // What the app promises about memory: see the checks where a plugin is loaded.
 static unsigned texts_loaded;
 static unsigned radios_held;
+static unsigned browsers_held;
 static bool link_registered;
 
 // ------------------------------------------------------------------ verdicts ---
@@ -267,6 +268,8 @@ PluginManagerError plugin_manager_load_single(PluginManager* manager, const char
         problem("%s is loaded beside another plugin", name);
     // The radio's worker costs memory that reading and writing a file need.
     if(!engine && radios_held) problem("%s is loaded while the radio is held", name);
+    // So does the file picker.
+    if(browsers_held) problem("%s is loaded while the file picker is held", name);
     if(engine && !radios_held && !link_registered) problem("%s is loaded without the radio", name);
     if(text)
         texts_loaded++;
@@ -739,6 +742,7 @@ FileBrowser* file_browser_alloc(FuriString* result_path) {
     FileBrowser* browser = NEW(FileBrowser, "file_browser");
     browser->view.kind = KindBrowser;
     browser->result = result_path;
+    browsers_held++;
     return browser;
 }
 View* file_browser_get_view(FileBrowser* browser) {
@@ -747,6 +751,7 @@ View* file_browser_get_view(FileBrowser* browser) {
 void file_browser_free(FileBrowser* browser) {
     // The firmware does not stop it here: its thread would outlive the app's code.
     if(browser->running) problem("the file browser is freed while its worker runs");
+    browsers_held--;
     END(browser);
 }
 void file_browser_configure(

@@ -209,11 +209,6 @@ Dfc* dfc_alloc() {
 
     dfc_credential_storage_init();
 
-    // File Browser
-    dfc->file_browser = file_browser_alloc(dfc_credential_storage_load_path());
-    view_dispatcher_add_view(
-        dfc->view_dispatcher, DfcViewFileBrowser, file_browser_get_view(dfc->file_browser));
-
     return dfc;
 }
 
@@ -247,9 +242,11 @@ void dfc_free(Dfc* dfc) {
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
     widget_free(dfc->widget);
 
-    // File Browser
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
-    file_browser_free(dfc->file_browser);
+    if(dfc->file_browser) {
+        file_browser_stop(dfc->file_browser);
+        view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
+        file_browser_free(dfc->file_browser);
+    }
 
     // View Dispatcher
     view_dispatcher_free(dfc->view_dispatcher);

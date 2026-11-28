@@ -87,6 +87,12 @@ the Flipper's heap available for emulation:
 python3 tests/compile_dfcb.py card.dfc card.dfcb
 ```
 
+Also close the app and reopen it from the Flipper's NFC application menu.
+Load a `.dfc`, start and stop emulation, then return to the file picker and
+load it again. When a credential has been modified, verify that saving it as
+`.dfc` also succeeds. These checks cover codec loading when the application
+menu is still using memory.
+
 The Flipper build accepts at most 16 applications, 30 files, 8 keys per
 application or at the PICC level, 4 KiB of total file payload, 1 KiB in one
 file, and 1 KiB of key material. Its ATS must advertise a 64 byte frame size,

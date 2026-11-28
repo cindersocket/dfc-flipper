@@ -144,7 +144,8 @@ open card. Everything that knows DESFire is in a plugin, packed into the app by
 A codec is loaded while a file is opened or saved, and an engine only while the
 card is emulated. Between the two, the card is 8 to 9.4 KB of memory and no
 plugin is loaded. The radio's worker is started for emulation and stopped after
-it.
+it, and the file picker is released before a credential is loaded. This leaves
+their memory available when loading or saving text.
 
 The card code comes in three builds, and a card gets the smallest that takes
 it:
