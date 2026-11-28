@@ -49,6 +49,7 @@ enum DfcCustomEvent {
     DfcCustomEventAppSelected,
     DfcCustomEventAuthenticated,
     DfcCustomEventFileRequested,
+    DfcCustomEventFileSelected,
 };
 
 typedef struct {

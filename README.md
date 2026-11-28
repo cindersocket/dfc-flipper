@@ -17,8 +17,7 @@ Authenticate legacy DES / ISO 3DES / AES, ReadData).
 standard DESFire factory default). If you know a card's application AID,
 ISO AID, key settings, authentication mode, and keys, save them as a
 `.dfc` credential file (see `example.dfc`) and place it into
-`SD Card/apps_data/dfc/`. A `.dfc` file is compiled to the compact binary
-encoding when it is loaded; a pre-compiled `.dfcb` file is also accepted.
+`SD Card/apps_data/dfc/`. A pre-compiled `.dfcb` file is also accepted.
 
 - **No saved credential**: the app uses the all-zero DES key at key 0, PICC
   level (AID `00 00 00`) for blank-card emulation.
@@ -130,8 +129,9 @@ are packed into the app by `ufbt`.
 The firmware linker assigns 192 KiB of SRAM1, shared with the firmware and
 loaded apps; its heap is smaller after the firmware starts. The emulator
 allocates transaction snapshots and chained-command storage only when needed.
-Text loading releases the parser plugin and source before allocating its binary
-round-trip copy.
+The file picker is released before loading a credential, and the NFC worker is
+allocated only during reading or emulation. This leaves its stack available
+when loading or saving text.
 An earlier higher-capacity build loaded and answered a four-application EV3
 credential with 3 KiB of file data while qFlipper screen streaming was active;
 4 KiB binary credentials could not be loaded reliably. The reduced limits above

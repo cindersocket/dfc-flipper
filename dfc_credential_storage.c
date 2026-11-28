@@ -135,10 +135,7 @@ void dfc_credential_storage_deinit(void) {
     store.dialogs = NULL;
 }
 
-// Text is an authoring format only: every load compiles it to the binary
-// encoding and reads the model back from those octets, so a credential the text
-// grammar accepts but the binary codec would refuse never reaches the emulator.
-// A .dfcb file is already those octets and skips the text stage.
+// Text parsing and binary decoding both validate the same credential model.
 #define DFC_BINARY_FIRST_OCTET          0x60u
 #define DFC_FLIPPER_CREDENTIAL_MAX_SIZE (16u * 1024u)
 #define DFC_BINARY_LOAD_HEAP_RESERVE    0u
