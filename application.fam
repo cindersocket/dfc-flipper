@@ -7,6 +7,14 @@ DFC_CDEFINES = [
     ("TC_AES_ENABLE_ECB", "1"),
     ("TC_AES_ENABLE_CBC", "1"),
     ("TC_AES_ENABLE_CTR", "0"),
+    # AES S-box: FAST = precomputed lookup table (in flash, ~512 B, zero RAM cost).
+    # The tiny-crypto default is CONSTANT_TIME, which recomputes the GF(2^8) inverse
+    # on EVERY S-box access (~160 inversions per AES block) -> ~8.6 ms per AES block
+    # on the WB55. A chained WriteData does ~30 AES ops -> ~255 ms, far past the
+    # ISO-DEP FWT (~77 ms, ATS TB1=0x81): the reader NAKs, DESELECTs, and truncates
+    # the enrollment. FAST drops an AES block to ~10 us. Timing-attack resistance is
+    # irrelevant here (user-held keys, no remote oracle). DES already uses FAST.
+    ("TC_AES_SBOX_MODE", "TC_AES_SBOX_MODE_FAST"),
     ("TC_ENABLE_DES", "1"),
     ("TC_DES_ENABLE_ECB", "1"),
     ("TC_DES_ENABLE_CBC", "1"),
