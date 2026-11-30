@@ -37,6 +37,9 @@ void dfc_credential_storage_deinit(void);
 
 bool dfc_credential_save(DfcCredential* credential, const char* dev_name);
 bool dfc_credential_save_loaded(DfcCredential* credential);
+// True when the last successful save fell back to the binary (.dfcb) encoding
+// because the text form did not fit; the UI uses it to explain the file format.
+bool dfc_credential_storage_last_save_was_binary(void);
 bool dfc_credential_load_selected_file(DfcCredential* credential, DfcCredentialLoadStatus* status);
 bool dfc_credential_load_path(
     DfcCredential* credential,

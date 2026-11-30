@@ -186,11 +186,26 @@ static DfcCredentialLoadStatus dfc_credential_status_for(DfcTextStatus status) {
     }
 }
 
-static bool dfc_credential_write_file(DfcCredential* credential, const char* path) {
+// Write `len` bytes at `path`, creating or truncating it. Shared by the text and
+// binary encoders so there is one place that touches storage.
+static bool dfc_credential_write_bytes(const char* path, const void* buf, size_t len) {
+    File* file = storage_file_alloc(store.storage);
+    bool ok = false;
+    if(storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        ok = storage_file_write(file, buf, len) == len;
+    }
+    storage_file_close(file);
+    storage_file_free(file);
+    return ok;
+}
+
+// Render the credential as text (.dfc). Needs the ~14 KB text-codec plugin and a
+// whole-file buffer; both can fail to allocate on the lean heap once a big
+// credential is resident, which is why the caller falls back to the binary encoding.
+static bool dfc_credential_write_text_file(DfcCredential* credential, const char* path) {
     bool saved = false;
     char* text = NULL;
     DfcTextCodec codec = {0};
-    File* file = storage_file_alloc(store.storage);
 
     do {
         if(!dfc_text_codec_open(&codec, true)) break;
@@ -209,21 +224,72 @@ static bool dfc_credential_write_file(DfcCredential* credential, const char* pat
             FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
             break;
         }
-        dfc_text_codec_close(&codec);
-
-        if(!storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) break;
-        if(storage_file_write(file, text, len) != len) break;
-        saved = true;
+        saved = dfc_credential_write_bytes(path, text, len);
     } while(false);
 
-    if(!saved) {
-        dialog_message_show_storage_error(store.dialogs, "Can not save\nfile");
-    }
     if(text) free(text);
     dfc_text_codec_close(&codec);
-    storage_file_close(file);
-    storage_file_free(file);
     return saved;
+}
+
+// Render the credential as the compact binary (.dfcb). The DER encoder needs no
+// plugin and ~3 KB, so a large multi-application credential that the text path
+// cannot render still saves here.
+static bool dfc_credential_write_binary_file(DfcCredential* credential, const char* path) {
+    size_t needed = 0;
+    if(dfc_der_encoded_size(credential, &needed) != DfcDerOk) return false;
+    if(needed == 0 || needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE) return false;
+    uint8_t* buf = malloc(needed);
+    if(!buf) return false;
+    size_t len = 0;
+    bool saved = dfc_der_encode(credential, buf, needed, &len) == DfcDerOk &&
+                 dfc_credential_write_bytes(path, buf, len);
+    free(buf);
+    return saved;
+}
+
+// Save the credential, preferring the human-readable text (.dfc). When the text
+// encoding cannot be produced (a big credential leaves no heap for the codec plugin
+// or the whole-file buffer, or it exceeds the 16 KiB limit) fall back to the binary
+// (.dfcb), which the loader accepts too, so a save never fails on a valid credential.
+// `path` is updated to the file actually written.
+// Format the most recent successful save used, so the success screen can tell the
+// user a big credential was written as binary (readable on a PC, not on the device).
+static bool s_last_save_binary = false;
+
+static bool dfc_credential_write_file(DfcCredential* credential, FuriString* path) {
+    if(dfc_credential_write_text_file(credential, furi_string_get_cstr(path))) {
+        s_last_save_binary = false;
+        return true;
+    }
+
+    FuriString* binary_path = furi_string_alloc_set(path);
+    if(furi_string_end_with(binary_path, DFC_APP_EXTENSION)) {
+        furi_string_left(
+            binary_path, furi_string_size(binary_path) - strlen(DFC_APP_EXTENSION));
+    }
+    furi_string_cat_str(binary_path, DFC_BINARY_EXTENSION);
+
+    bool saved = dfc_credential_write_binary_file(credential, furi_string_get_cstr(binary_path));
+    if(saved) {
+        furi_string_set(path, binary_path);
+        s_last_save_binary = true;
+    } else {
+        // Binary needs no plugin and ~3 KB, so if it also failed the credential is
+        // either too large for this build or the storage write itself failed.
+        size_t needed = 0;
+        bool too_large = dfc_der_encoded_size(credential, &needed) != DfcDerOk ||
+                         needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE;
+        dialog_message_show_storage_error(
+            store.dialogs,
+            too_large ? "Too large to save\non this device" : "Storage error,\ncannot save");
+    }
+    furi_string_free(binary_path);
+    return saved;
+}
+
+bool dfc_credential_storage_last_save_was_binary(void) {
+    return s_last_save_binary;
 }
 
 bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
@@ -236,7 +302,7 @@ bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
             path, "%s/%s%s", STORAGE_APP_DATA_PATH_PREFIX, dev_name, DFC_APP_EXTENSION);
     }
 
-    bool saved = dfc_credential_write_file(credential, furi_string_get_cstr(path));
+    bool saved = dfc_credential_write_file(credential, path);
     if(saved) {
         furi_string_set(store.load_path, path);
         dfc_credential_clear_dirty(credential);
@@ -248,15 +314,15 @@ bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
 bool dfc_credential_save_loaded(DfcCredential* credential) {
     if(furi_string_empty(store.load_path)) return false;
 
-    // Saving always writes text, so a credential loaded from compiled octets is
-    // saved beside them rather than overwriting them with a different encoding.
+    // Prefer rewriting as text beside a compiled octet file rather than overwriting
+    // it; dfc_credential_write_file falls back to binary if the text cannot be built.
     FuriString* path = furi_string_alloc_set(store.load_path);
     if(furi_string_end_with(path, DFC_BINARY_EXTENSION)) {
         furi_string_left(path, furi_string_size(path) - strlen(DFC_BINARY_EXTENSION));
         furi_string_cat_str(path, DFC_APP_EXTENSION);
     }
 
-    bool saved = dfc_credential_write_file(credential, furi_string_get_cstr(path));
+    bool saved = dfc_credential_write_file(credential, path);
     if(saved) {
         furi_string_set(store.load_path, path);
         dfc_credential_clear_dirty(credential);
