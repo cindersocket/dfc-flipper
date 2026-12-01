@@ -2,6 +2,7 @@
 #include "../dfc_credential_storage.h"
 #include "dfc_credential.h"
 #include <toolbox/path.h>
+#include <gui/icon.h>
 
 static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadStatus status) {
     switch(status) {
@@ -25,6 +26,23 @@ static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadSta
     default:
         return "Can not read\nthe file";
     }
+}
+
+// Per-item drawing: a binary (.dfcb) credential gets the chip icon, a text
+// (.dfc) one keeps the NFC icon, so the two are told apart at a glance. Without
+// this the browser draws one icon for every file and hides the extension, which
+// leaves them indistinguishable. The name is shown without its extension, as the
+// default hidden-extension display would.
+static bool dfc_scene_file_select_item_callback(
+    FuriString* path,
+    void* context,
+    uint8_t** icon,
+    FuriString* item_name) {
+    UNUSED(context);
+    const bool is_binary = furi_string_end_with(path, DFC_BINARY_EXTENSION);
+    *icon = (uint8_t*)icon_get_data(is_binary ? &I_Binary_10px : &I_Nfc_10px);
+    path_extract_filename(path, item_name, true);
+    return true;
 }
 
 static void dfc_scene_file_select_callback(void* context) {
@@ -76,6 +94,8 @@ void dfc_scene_file_select_on_enter(void* context) {
         &I_Nfc_10px,
         true);
     file_browser_set_callback(dfc->file_browser, dfc_scene_file_select_callback, dfc);
+    file_browser_set_item_callback(
+        dfc->file_browser, dfc_scene_file_select_item_callback, dfc);
     file_browser_start(dfc->file_browser, path);
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewFileBrowser);
 
