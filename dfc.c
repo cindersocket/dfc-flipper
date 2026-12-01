@@ -1,6 +1,7 @@
 #include "dfc_i.h"
 #include <furi/core/memmgr.h>
 #include <storage/storage.h>
+#include <toolbox/path.h>
 
 #define TAG                         "Dfc"
 #define DFC_HARDWARE_TEST_ARGUMENT  "--hardware-test "
@@ -288,6 +289,35 @@ void dfc_show_loading_popup(void* context, bool show) {
     }
 }
 
+#define DFC_EMULATE_ARGUMENT "--emulate "
+
+// Path accepted from the launch argument for automated emulation: a credential
+// under the app's data directory, text (.dfc) or binary (.dfcb), with no
+// parent-directory escape. The end-to-end tests push a credential there and
+// launch the app with "--emulate <path>" to emulate it with no menu interaction.
+static const char* dfc_emulate_arg_path(const char* args) {
+    if(!args) return NULL;
+    const size_t argument_length = strlen(DFC_EMULATE_ARGUMENT);
+    if(strncmp(args, DFC_EMULATE_ARGUMENT, argument_length) != 0) return NULL;
+
+    const char* path = args + argument_length;
+    const size_t prefix_length = strlen(STORAGE_APP_DATA_PATH_PREFIX);
+    if(strncmp(path, STORAGE_APP_DATA_PATH_PREFIX, prefix_length) != 0) return NULL;
+    if(strstr(path, "..")) return NULL;
+
+    const size_t path_length = strlen(path);
+    const size_t binary_length = strlen(DFC_BINARY_EXTENSION);
+    const size_t text_length = strlen(DFC_APP_EXTENSION);
+    const bool ends_binary =
+        path_length > binary_length &&
+        strcmp(path + path_length - binary_length, DFC_BINARY_EXTENSION) == 0;
+    const bool ends_text =
+        path_length > text_length &&
+        strcmp(path + path_length - text_length, DFC_APP_EXTENSION) == 0;
+    if(!ends_binary && !ends_text) return NULL;
+    return path;
+}
+
 static const char* dfc_hardware_test_path(const char* args) {
     if(!args) return NULL;
     const size_t argument_length = strlen(DFC_HARDWARE_TEST_ARGUMENT);
@@ -313,14 +343,34 @@ int32_t dfc_app(void* p) {
 
     if(args && args[0]) {
         const char* fixture_path = dfc_hardware_test_path(args);
-        DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;
-        if(!fixture_path || !dfc_credential_load_path(dfc->credential, fixture_path, &status)) {
-            FURI_LOG_E(TAG, "hardware test fixture rejected: %u", (unsigned)status);
-            dfc_free(dfc);
-            return 1;
+        const char* emulate_path = fixture_path ? NULL : dfc_emulate_arg_path(args);
+        if(fixture_path || emulate_path) {
+            const char* path = fixture_path ? fixture_path : emulate_path;
+            DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;
+            if(!dfc_credential_load_path(dfc->credential, path, &status)) {
+                FURI_LOG_E(TAG, "launch credential rejected: %u", (unsigned)status);
+                dfc_free(dfc);
+                return 1;
+            }
+            // A hardware-test fixture keeps its special mutation handling; a plain
+            // "--emulate" credential behaves like one chosen from the menu, and is
+            // named from its file so the UI and navigation markers identify it.
+            if(fixture_path) {
+                dfc->hardware_test_mode = true;
+            } else {
+                FuriString* filename = furi_string_alloc();
+                path_extract_filename_no_ext(path, filename);
+                strlcpy(
+                    dfc->credential_name,
+                    furi_string_get_cstr(filename),
+                    sizeof(dfc->credential_name));
+                furi_string_free(filename);
+            }
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
+        } else {
+            FURI_LOG_E(TAG, "unrecognized launch argument");
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneMainMenu);
         }
-        dfc->hardware_test_mode = true;
-        scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
     } else {
         scene_manager_next_scene(dfc->scene_manager, DfcSceneMainMenu);
     }
