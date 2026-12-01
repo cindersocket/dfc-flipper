@@ -22,6 +22,15 @@ int main(int argc, char** argv) {
     uint8_t* binary = malloc(input_len);
     if(!binary || fread(binary, 1, input_len, input) != input_len || fclose(input)) return 1;
 
+    if(!dfc_credential_content_is_binary(binary, input_len)) {
+        fprintf(
+            stderr,
+            "%s is text (.dfc) already, not a binary .dfcb; it is readable as is, or "
+            "use compile_dfcb to make a .dfcb from it\n",
+            argv[1]);
+        return 1;
+    }
+
     DfcCredential* credential = dfc_credential_alloc();
     if(!credential) return 1;
     DfcDerStatus decoded = dfc_der_decode(credential, binary, input_len);
