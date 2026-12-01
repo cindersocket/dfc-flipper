@@ -16,13 +16,15 @@ static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadSta
     case DfcCredentialLoadStatusUnsupportedAuthMode:
         return "Card auth mode\nunsupported";
     case DfcCredentialLoadStatusCodecUnavailable:
-        return "Text codec\ncould not load";
+        // The ~14 KB text decoder plugin would not load: not enough free memory.
+        // A .dfcb (binary) card needs no plugin, and a reboot defragments the heap.
+        return "Out of memory:\ntext decoder\nwon't load.\nReboot, or use\na .dfcb card";
     case DfcCredentialLoadStatusOpenFailed:
         return "Can not open\nthe file";
     case DfcCredentialLoadStatusCapacity:
-        return "Card too large\nfor this build";
+        return "Not enough\nmemory to load\nthis card";
     case DfcCredentialLoadStatusMalformedFile:
-        return "File is not a\nvalid credential";
+        return "File could not\nbe decoded:\nnot a valid\ncredential";
     case DfcCredentialLoadStatusOk:
     default:
         return "Can not read\nthe file";
