@@ -20,6 +20,11 @@ typedef enum {
     DfcCredentialLoadStatusMalformedFile,
     DfcCredentialLoadStatusUnsupportedAuthMode,
     DfcCredentialLoadStatusCodecUnavailable,
+    // Well formed, but the stored ATS names an answer to RATS this engine cannot
+    // transmit (a frame wait time it cannot meet, NAD handling it lacks, or a
+    // length octet that does not match the ATS). Distinct from the generic
+    // unsupported-format so the user is told the ATS is the reason.
+    DfcCredentialLoadStatusUnsupportedAts,
     // Well formed and understood, but larger than this build can hold. Distinct
     // from malformed so a valid credential is never reported as a broken file.
     DfcCredentialLoadStatusCapacity,

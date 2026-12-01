@@ -6,19 +6,24 @@
 static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadStatus status) {
     switch(status) {
     case DfcCredentialLoadStatusUnsupportedFormat:
-        return "File format\nunsupported";
+        // The file decoded, but names a card feature this build does not emulate.
+        return "Card uses a\nfeature off in\nthis build";
+    case DfcCredentialLoadStatusUnsupportedAts:
+        // The ATS (answer to RATS) cannot be transmitted by this engine.
+        return "Card ATS not\nsupported by\nthis radio";
     case DfcCredentialLoadStatusUnsupportedAuthMode:
-        return "Auth mode\nunsupported";
+        return "Card auth mode\nunsupported";
     case DfcCredentialLoadStatusCodecUnavailable:
         return "Text codec\ncould not load";
     case DfcCredentialLoadStatusOpenFailed:
-        return "Can not open\nfile";
+        return "Can not open\nthe file";
     case DfcCredentialLoadStatusCapacity:
-        return "Too large for\nthis build";
+        return "Card too large\nfor this build";
     case DfcCredentialLoadStatusMalformedFile:
+        return "File is not a\nvalid credential";
     case DfcCredentialLoadStatusOk:
     default:
-        return "Can not parse\nfile";
+        return "Can not read\nthe file";
     }
 }
 

@@ -159,7 +159,14 @@ static bool dfc_credential_ats_is_radio_supported(const DfcCredential* credentia
     if((t0 & 0x0F) != 5) return false; // 64-byte frame size used by this listener.
     size_t offset = 2;
     if(t0 & 0x10) {
-        if(offset >= length || ats[offset++] != 0) return false; // 106 kbit/s only.
+        // TA(1) advertises the card's bit-rate capabilities. The radio only
+        // transmits at 106 kbit/s, but a genuine card advertises more and a
+        // DESFire reader stays at 106 (or negotiates down), so the captured TA(1)
+        // is kept and sent as stated rather than forced to zero: a reader that
+        // checks for a genuine, non-zero TA(1) then sees it. Only its presence
+        // (one octet) is required here.
+        if(offset >= length) return false;
+        offset++;
     }
     if(t0 & 0x20) {
         if(offset >= length || (ats[offset++] >> 4) < 8) return false;
@@ -491,13 +498,14 @@ static bool dfc_credential_file_load(
         if(!dfc_desfire_uid_is_detectable(credential->uid, credential->uid_len)) break;
         if(!dfc_credential_picc_ats_is_consistent(credential)) {
             // Well formed, but naming an answer to RATS this engine will not
-            // transmit, which is the unsupported class rather than a broken file.
+            // transmit, which is the unsupported-ATS class rather than a broken file.
             FURI_LOG_E(TAG, "user ATS length octet does not describe the ATS");
-            if(status) *status = DfcCredentialLoadStatusUnsupportedFormat;
+            if(status) *status = DfcCredentialLoadStatusUnsupportedAts;
             break;
         }
         if(!dfc_credential_ats_is_radio_supported(credential)) {
-            if(status) *status = DfcCredentialLoadStatusUnsupportedFormat;
+            FURI_LOG_E(TAG, "user ATS names a frame wait time or NAD this engine cannot honor");
+            if(status) *status = DfcCredentialLoadStatusUnsupportedAts;
             break;
         }
 
