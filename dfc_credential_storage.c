@@ -96,7 +96,7 @@ static bool dfc_text_codec_open(DfcTextCodec* codec, bool for_write) {
     }
     codec->api = plugin_manager_get_ep(codec->manager, 0);
     if(!codec->api || !codec->api->bind || !codec->api->status_name ||
-       (for_write ? !codec->api->write : !codec->api->parse)) {
+       (for_write ? !codec->api->write_stream : !codec->api->parse)) {
         plugin_manager_free(codec->manager);
         codec->manager = NULL;
         codec->api = NULL;
@@ -199,36 +199,48 @@ static bool dfc_credential_write_bytes(const char* path, const void* buf, size_t
     return ok;
 }
 
-// Render the credential as text (.dfc). Needs the ~14 KB text-codec plugin and a
-// whole-file buffer; both can fail to allocate on the lean heap once a big
-// credential is resident, which is why the caller falls back to the binary encoding.
+// Sink for the streaming text writer: appends each chunk straight to the open file.
+typedef struct {
+    File* file;
+    bool failed;
+} DfcTextFileSink;
+
+static bool dfc_text_file_sink(void* context, const char* data, size_t len) {
+    DfcTextFileSink* sink = context;
+    if(sink->failed) return false;
+    if(storage_file_write(sink->file, data, len) != len) {
+        sink->failed = true;
+        return false;
+    }
+    return true;
+}
+
+// Render the credential as text (.dfc), streaming it straight to the file. This
+// still needs the ~14 KB text-codec plugin, but no longer a whole-document buffer,
+// so only the plugin (not a second 16 KB allocation) can run the lean heap out; the
+// caller falls back to the binary encoding when even the plugin will not load.
 static bool dfc_credential_write_text_file(DfcCredential* credential, const char* path) {
-    bool saved = false;
-    char* text = NULL;
     DfcTextCodec codec = {0};
+    if(!dfc_text_codec_open(&codec, true)) return false;
 
-    do {
-        if(!dfc_text_codec_open(&codec, true)) break;
-        size_t needed = 0;
-        DfcTextStatus st = codec.api->write(credential, NULL, 0, &needed);
-        if(st != DfcTextCapacity && st != DfcTextOk) {
+    bool saved = false;
+    File* file = storage_file_alloc(store.storage);
+    if(storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        DfcTextFileSink sink = {file, false};
+        DfcTextStatus st = codec.api->write_stream(credential, dfc_text_file_sink, &sink);
+        if(st != DfcTextOk && !sink.failed) {
             FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
-            break;
         }
-        if(needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE) break;
-        text = malloc(needed + 1);
-        if(!text) break;
-        size_t len = 0;
-        st = codec.api->write(credential, text, needed + 1, &len);
-        if(st != DfcTextOk) {
-            FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
-            break;
-        }
-        saved = dfc_credential_write_bytes(path, text, len);
-    } while(false);
+        saved = st == DfcTextOk && !sink.failed;
+    }
 
-    if(text) free(text);
+    storage_file_close(file);
+    storage_file_free(file);
     dfc_text_codec_close(&codec);
+
+    // A streamed write that stopped partway leaves a truncated .dfc; remove it so the
+    // binary fallback's file is the only one left and no half file can be loaded.
+    if(!saved) storage_simply_remove(store.storage, path);
     return saved;
 }
 
