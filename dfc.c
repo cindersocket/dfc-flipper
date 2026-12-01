@@ -142,12 +142,6 @@ Dfc* dfc_alloc() {
     view_dispatcher_add_view(
         dfc->view_dispatcher, DfcViewTextInput, text_input_get_view(dfc->text_input));
 
-    // TextBox
-    dfc->text_box = text_box_alloc();
-    view_dispatcher_add_view(
-        dfc->view_dispatcher, DfcViewTextBox, text_box_get_view(dfc->text_box));
-    dfc->text_box_store = furi_string_alloc();
-
     // Custom Widget
     dfc->widget = widget_alloc();
     view_dispatcher_add_view(dfc->view_dispatcher, DfcViewWidget, widget_get_view(dfc->widget));
@@ -205,11 +199,6 @@ void dfc_free(Dfc* dfc) {
     // TextInput
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextInput);
     text_input_free(dfc->text_input);
-
-    // TextBox
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextBox);
-    text_box_free(dfc->text_box);
-    furi_string_free(dfc->text_box_store);
 
     // Custom Widget
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);

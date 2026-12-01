@@ -3,14 +3,17 @@
 #include <furi.h>
 
 // Navigation trace. Each scene entry logs a unique marker ("scene <Id>") so a
-// serial log reconstructs the exact path through the UI, and the automated
-// end-to-end tests watch these markers to follow where the app is. The markers
-// are generated from the same scene table as the handlers, so every scene is
-// covered without editing each scene file, and a new scene is traced the moment
-// it is added. None of this runs in a radio callback, so it never touches the
-// ISO-DEP timing budget. Set DFC_LOG_NAV to 0 for a build without the markers.
+// serial log reconstructs the exact path through the UI, which an automated run
+// can watch to follow where the app is. The markers are generated from the same
+// scene table as the handlers, so every scene is covered with no per-scene edit
+// and a new scene is traced the moment it is added. None of this runs in a radio
+// callback, so it never touches the ISO-DEP timing budget.
+//
+// Off by default: it is debug instrumentation, and the markers' strings do not
+// fit the tight FAP heap alongside everything else. Build with DFC_LOG_NAV=1
+// (e.g. the end-to-end test build) to turn it on.
 #ifndef DFC_LOG_NAV
-#define DFC_LOG_NAV 1
+#define DFC_LOG_NAV 0
 #endif
 
 #if DFC_LOG_NAV
