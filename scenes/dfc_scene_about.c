@@ -10,14 +10,14 @@
     "DFC is an independent, third-party implementation of the MIFARE DESFire "    \
     "native command protocol.\n"                                                  \
     "\n"                                                                          \
-    "It is not developed, authorized, licensed, or endorsed by NXP "             \
+    "It is not developed, authorized, licensed, or endorsed by NXP "              \
     "Semiconductors.\n"                                                           \
     "\n"                                                                          \
     "\"DESFire\" is used here solely to describe protocol compatibility, not to " \
     "claim affiliation.\n"                                                        \
     "\n"                                                                          \
-    "No guarantee of compatibility or functionality is made. Users assume all "  \
-    "risks associated with its use.\n"                                           \
+    "No guarantee of compatibility or functionality is made. Users assume all "   \
+    "risks associated with its use.\n"                                            \
     "\n"                                                                          \
     "MIFARE and DESFire are trademarks of NXP B.V. This software is not "         \
     "associated with, sponsored by, or endorsed by NXP."

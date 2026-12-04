@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate a Proxmark3 Iceman `hf mfdes` personalization script from a .dfc
 credential: the command sequence that WRITES a genuine blank DESFire card so it
-matches the .dfc (Format -> CreateApplication -> ChangeKey -> CreateFile ->
+matches the .dfc (Format -> CreateApplication -> CreateFile -> ChangeKey ->
 WriteData).
 
 Why this instead of emulation: a genuine NXP DESFire chip natively negotiates
@@ -144,27 +144,11 @@ def emit(d):
         w(line)
     w("")
 
-    # --- 3. change application keys away from default (skip zero = default) ---
-    w("# --- 3. change application keys (only non-default keys) ---")
-    any_key = False
-    for (ai, p, aid, ks2, numkeys, algo) in apps:
-        for ki in range(numkeys):
-            kh = hx(d.get(p + f"Key {ki:02X}", ""))
-            if not kh or is_zero(kh):
-                continue
-            any_key = True
-            ver = hx(d.get(p + f"Key {ki:02X} Version", "00")) or "00"
-            # auth with key0 (default, still zero at this point) of this app,
-            # then set key ki. ChangeKey rights come from ks1[4:7] on the card.
-            w(f"hf mfdes changekey --aid {aid} -t {algo} -n 0 -k {ZERO[algo]} "
-              f"--newkeyno {ki:02X} --newkey {kh} --newver {ver}")
-        # NOTE: if key 0 itself changes, change it LAST of this app (auth needs old key0).
-    if not any_key:
-        w("#   (all application keys are factory-default -> nothing to change)")
-    w("")
-
-    # --- 4. create files and write data ---
-    w("# --- 4. create files + write data ---")
+    # Create every file while application key 0 still has its factory value. Key 0
+    # may change later, and authenticating these commands with the stale zero key
+    # would then fail halfway through personalization.
+    w("# --- 3. create files while application key 0 is still default ---")
+    files = []
     for (ai, p, aid, ks2, numkeys, algo) in apps:
         fcount = int(d.get(p + "File Count", "0"))
         for fi in range(fcount):
@@ -184,34 +168,58 @@ def emit(d):
                 w(f"#   SKIP file {num} type '{ftype}' (value/record not handled here)")
                 continue
 
-            # create the file, authenticated as app master key 0 (default zero)
             w(f"#   app {aid} file {num}: {ftype}, comm {amode}, rights {ar}, size {size}")
             w(f"hf mfdes createfile --aid {aid} -n 0 -t {algo} -k {ZERO[algo]} "
               f"--fid {num} --amode {amode} --rawrights {ar} --size {size:06X}{backup}")
-
-            # write the file data (only if non-zero), with a key that can write
             data = hx(d.get(fp + "Data", ""))
-            if data and not is_zero(data):
-                flag, keyno = write_auth_key(write, rw)
-                if flag == "DENY":
-                    w(f"#   WARNING: write denied by access rights {ar}; data not written")
-                elif flag == "--no-auth":
-                    w(f"hf mfdes write --aid {aid} --no-auth --fid {num} --type data -d {data}")
-                else:
-                    w(f"hf mfdes write --aid {aid} -n {keyno} -t {algo} -k {ZERO[algo]} "
-                      f"--fid {num} --type data -d {data}")
-            else:
-                w(f"#   (file data all-zero -> freshly created file is already zero, write skipped)")
-            if backup:
-                w(f"hf mfdes write --aid {aid} --fid {num} --type data -d 00 --commit  # commit backup file")
+            files.append((p, aid, numkeys, algo, num, ar, write, rw, data, bool(backup)))
         if fcount:
             w("")
 
-    # --- 5. PICC master key / settings (LAST, if not factory-default) ---
+    # Change non-master keys first and application key 0 last. Every ChangeKey is
+    # authenticated with the still-current zero key 0; subsequent writes use the
+    # resulting key material selected by the file's access rights.
+    w("# --- 4. change application keys (key 0 last) ---")
+    any_key = False
+    for (ai, p, aid, ks2, numkeys, algo) in apps:
+        order = list(range(1, numkeys)) + ([0] if numkeys else [])
+        for ki in order:
+            kh = hx(d.get(p + f"Key {ki:02X}", ""))
+            if not kh or is_zero(kh):
+                continue
+            any_key = True
+            ver = hx(d.get(p + f"Key {ki:02X} Version", "00")) or "00"
+            w(f"hf mfdes changekey --aid {aid} -t {algo} -n 0 -k {ZERO[algo]} "
+              f"--newkeyno {ki} --oldkey {ZERO[algo]} --newkey {kh} --newver {ver}")
+    if not any_key:
+        w("#   (all application keys are factory-default -> nothing to change)")
+    w("")
+
+    w("# --- 5. write file data with the configured access key ---")
+    for (p, aid, numkeys, algo, num, ar, write, rw, data, backup) in files:
+        if not data or is_zero(data):
+            w(f"#   app {aid} file {num}: all-zero data, write skipped")
+            continue
+        flag, keyno = write_auth_key(write, rw)
+        commit = " --commit" if backup else ""
+        if flag == "DENY":
+            w(f"#   WARNING: app {aid} file {num} write denied by rights {ar}")
+        elif flag == "--no-auth":
+            w(f"hf mfdes write --aid {aid} --no-auth --fid {num} --type data "
+              f"-d {data}{commit}")
+        elif keyno >= numkeys:
+            w(f"#   WARNING: app {aid} file {num} names missing write key {keyno}")
+        else:
+            key = hx(d.get(p + f"Key {keyno:02X}", "")) or ZERO[algo]
+            w(f"hf mfdes write --aid {aid} -n {keyno} -t {algo} -k {key} "
+              f"--fid {num} --type data -d {data}{commit}")
+    w("")
+
+    # --- 6. PICC master key / settings (LAST, if not factory-default) ---
     picc_key = hx(d.get("PICC Key 00", ""))
     picc_ks1 = hx(d.get("PICC Key Settings 1", "0F"))
     if picc_key and not is_zero(picc_key):
-        w("# --- 5. change PICC master key LAST (after all apps exist) ---")
+        w("# --- 6. change PICC master key LAST (after all apps exist) ---")
         picc_ks2 = int(hx(d.get("PICC Key Settings 2", "00")) or "0", 16)
         picc_algo = algo_from_ks2(picc_ks2, picc_key)
         ver = hx(d.get("PICC Key 00 Version", "00")) or "00"

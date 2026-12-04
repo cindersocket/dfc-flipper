@@ -113,8 +113,7 @@ void dfc_scene_file_select_on_enter(void* context) {
         &I_Nfc_10px,
         true);
     file_browser_set_callback(dfc->file_browser, dfc_scene_file_select_callback, dfc);
-    file_browser_set_item_callback(
-        dfc->file_browser, dfc_scene_file_select_item_callback, dfc);
+    file_browser_set_item_callback(dfc->file_browser, dfc_scene_file_select_item_callback, dfc);
     file_browser_start(dfc->file_browser, path);
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewFileBrowser);
 

@@ -4,6 +4,7 @@
  * load and save paths, and the dialogs a failure shows.
  */
 #include "dfc_credential_storage.h"
+#include "dfc_credential_policy.h"
 
 #include <furi.h>
 #include <furi/core/memmgr.h>
@@ -151,32 +152,7 @@ static bool dfc_credential_has_heap_for(size_t allocation, size_t reserve) {
 }
 
 static bool dfc_credential_ats_is_radio_supported(const DfcCredential* credential) {
-    if(credential->picc_ats_len == 0) return true;
-    const uint8_t* ats = credential->picc_ats;
-    size_t length = credential->picc_ats_len;
-    if(length < 2 || ats[0] != length) return false;
-    uint8_t t0 = ats[1];
-    if((t0 & 0x0F) != 5) return false; // 64-byte frame size used by this listener.
-    size_t offset = 2;
-    if(t0 & 0x10) {
-        // TA(1) advertises the card's bit-rate capabilities. The radio only
-        // transmits at 106 kbit/s, but a genuine card advertises more and a
-        // DESFire reader stays at 106 (or negotiates down), so the captured TA(1)
-        // is kept and sent as stated rather than forced to zero: a reader that
-        // checks for a genuine, non-zero TA(1) then sees it. Only its presence
-        // (one octet) is required here.
-        if(offset >= length) return false;
-        offset++;
-    }
-    if(t0 & 0x20) {
-        if(offset >= length || (ats[offset++] >> 4) < 8) return false;
-    } else {
-        return false; // The default frame wait time is too short for this app.
-    }
-    if(t0 & 0x40) {
-        if(offset >= length || (ats[offset++] & 0x01)) return false; // No NAD handling.
-    }
-    return true;
+    return dfc_ats_is_radio_supported(credential->picc_ats, credential->picc_ats_len);
 }
 
 static DfcCredentialLoadStatus dfc_credential_status_for(DfcTextStatus status) {
@@ -284,8 +260,7 @@ static bool dfc_credential_write_file(DfcCredential* credential, FuriString* pat
 
     FuriString* binary_path = furi_string_alloc_set(path);
     if(furi_string_end_with(binary_path, DFC_APP_EXTENSION)) {
-        furi_string_left(
-            binary_path, furi_string_size(binary_path) - strlen(DFC_APP_EXTENSION));
+        furi_string_left(binary_path, furi_string_size(binary_path) - strlen(DFC_APP_EXTENSION));
     }
     furi_string_cat_str(binary_path, DFC_BINARY_EXTENSION);
 

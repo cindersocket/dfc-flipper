@@ -50,7 +50,8 @@ static void dfc_debug_log_hex(const char* label, const uint8_t* data, size_t len
     char hex[3 * 64 + 1];
     size_t n = len < 64 ? len : 64;
     size_t o = 0;
-    for(size_t i = 0; i < n; i++) o += (size_t)snprintf(hex + o, sizeof(hex) - o, "%02X ", data[i]);
+    for(size_t i = 0; i < n; i++)
+        o += (size_t)snprintf(hex + o, sizeof(hex) - o, "%02X ", data[i]);
     hex[o] = '\0';
     FURI_LOG_I(TAG, "%s[%u] %s%s", label, (unsigned)len, hex, len > n ? "..." : "");
 }
@@ -146,8 +147,7 @@ static void send_next_i_response(Dfc* dfc, Iso14443_4aListener* listener) {
 static void send_i_response(Dfc* dfc, Iso14443_4aListener* listener, DfcByteBuf* response) {
     if(dfc_bytebuf_get_size_bytes(response) == 0) return;
 #if DFC_DEBUG_APDU_HEX
-    dfc_debug_log_hex(
-        "TX", dfc_bytebuf_get_data(response), dfc_bytebuf_get_size_bytes(response));
+    dfc_debug_log_hex("TX", dfc_bytebuf_get_data(response), dfc_bytebuf_get_size_bytes(response));
 #endif
 #if !__has_include(<lib/nfc/protocols/type_4_tag/type_4_tag.h>)
     dfc->iso_dep_picc_block = dfc->iso_dep_expected_pcd_block;
@@ -405,9 +405,8 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
         // this stays FWT-safe. The status byte is the native DESFire SW (0x00 OK /
         // 0xAF additional / else an error code), which pins why a CreateApplication
         // was rejected; the APDU bytes carry the AID + KeySettings for that app.
-        const uint8_t dbg_status = dfc_bytebuf_get_size_bytes(tx_buffer) ?
-                                       dfc_bytebuf_get_data(tx_buffer)[0] :
-                                       0xFF;
+        const uint8_t dbg_status =
+            dfc_bytebuf_get_size_bytes(tx_buffer) ? dfc_bytebuf_get_data(tx_buffer)[0] : 0xFF;
         char dbg_apdu[3 * 24 + 1];
         {
             size_t dn = native_apdu_len < 24 ? native_apdu_len : 24;
@@ -463,8 +462,12 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
         // CreateApplication (0xCA): dump the native command so a rejected app shows
         // its AID + KeySettings alongside the status, pinning the exact reject cause.
         if(hardware_command == 0xCA) {
-            FURI_LOG_I(TAG, "CA apdu=%s st=%02X napps=%u", dbg_apdu, (unsigned)dbg_status,
-                       (unsigned)emulator->credential->num_apps);
+            FURI_LOG_I(
+                TAG,
+                "CA apdu=%s st=%02X napps=%u",
+                dbg_apdu,
+                (unsigned)dbg_status,
+                (unsigned)emulator->credential->num_apps);
         }
 #endif
         break;

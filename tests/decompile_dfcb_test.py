@@ -14,7 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DECOMPILE = ROOT / "tests/decompile_dfcb.py"
-DOOR_DFCB = ROOT / "examples/blank-cards/blank-ev3-8k-door.dfcb"
+DOOR_DFCB = ROOT / "examples/blank_cards/blank-ev3-8k-door.dfcb"
 
 
 class DecompileDfcbTests(unittest.TestCase):

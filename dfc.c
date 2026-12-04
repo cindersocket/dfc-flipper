@@ -1,10 +1,10 @@
 #include "dfc_i.h"
+#include "dfc_launch_policy.h"
 #include <furi/core/memmgr.h>
 #include <storage/storage.h>
 #include <toolbox/path.h>
 
 #define TAG                         "Dfc"
-#define DFC_HARDWARE_TEST_ARGUMENT  "--hardware-test "
 #define DFC_HARDWARE_TEST_DIRECTORY "/ext/apps_data/dfc/.hardware-test/"
 #define DFC_HARDWARE_PROFILE_PATH   DFC_HARDWARE_TEST_DIRECTORY "profile.csv"
 
@@ -278,52 +278,6 @@ void dfc_show_loading_popup(void* context, bool show) {
     }
 }
 
-#define DFC_EMULATE_ARGUMENT "--emulate "
-
-// Path accepted from the launch argument for automated emulation: a credential
-// under the app's data directory, text (.dfc) or binary (.dfcb), with no
-// parent-directory escape. The end-to-end tests push a credential there and
-// launch the app with "--emulate <path>" to emulate it with no menu interaction.
-static const char* dfc_emulate_arg_path(const char* args) {
-    if(!args) return NULL;
-    const size_t argument_length = strlen(DFC_EMULATE_ARGUMENT);
-    if(strncmp(args, DFC_EMULATE_ARGUMENT, argument_length) != 0) return NULL;
-
-    const char* path = args + argument_length;
-    const size_t prefix_length = strlen(STORAGE_APP_DATA_PATH_PREFIX);
-    if(strncmp(path, STORAGE_APP_DATA_PATH_PREFIX, prefix_length) != 0) return NULL;
-    if(strstr(path, "..")) return NULL;
-
-    const size_t path_length = strlen(path);
-    const size_t binary_length = strlen(DFC_BINARY_EXTENSION);
-    const size_t text_length = strlen(DFC_APP_EXTENSION);
-    const bool ends_binary =
-        path_length > binary_length &&
-        strcmp(path + path_length - binary_length, DFC_BINARY_EXTENSION) == 0;
-    const bool ends_text =
-        path_length > text_length &&
-        strcmp(path + path_length - text_length, DFC_APP_EXTENSION) == 0;
-    if(!ends_binary && !ends_text) return NULL;
-    return path;
-}
-
-static const char* dfc_hardware_test_path(const char* args) {
-    if(!args) return NULL;
-    const size_t argument_length = strlen(DFC_HARDWARE_TEST_ARGUMENT);
-    if(strncmp(args, DFC_HARDWARE_TEST_ARGUMENT, argument_length) != 0) return NULL;
-
-    const char* path = args + argument_length;
-    const size_t directory_length = strlen(DFC_HARDWARE_TEST_DIRECTORY);
-    const size_t path_length = strlen(path);
-    const size_t extension_length = strlen(DFC_BINARY_EXTENSION);
-    if(strncmp(path, DFC_HARDWARE_TEST_DIRECTORY, directory_length) != 0 ||
-       path_length <= directory_length + extension_length || strstr(path, "..") ||
-       strcmp(path + path_length - extension_length, DFC_BINARY_EXTENSION) != 0) {
-        return NULL;
-    }
-    return path;
-}
-
 int32_t dfc_app(void* p) {
     const char* args = p;
     dfc_log_memory("before app alloc");
@@ -331,8 +285,8 @@ int32_t dfc_app(void* p) {
     dfc_log_memory("after app alloc");
 
     if(args && args[0]) {
-        const char* fixture_path = dfc_hardware_test_path(args);
-        const char* emulate_path = fixture_path ? NULL : dfc_emulate_arg_path(args);
+        const char* fixture_path = dfc_launch_hardware_test_path(args);
+        const char* emulate_path = fixture_path ? NULL : dfc_launch_emulate_path(args);
         if(fixture_path || emulate_path) {
             const char* path = fixture_path ? fixture_path : emulate_path;
             DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;

@@ -21,10 +21,10 @@
 
 // Wrap each generated on_enter handler so entering the scene logs its marker
 // first, then runs the real handler unchanged.
-#define ADD_SCENE(prefix, name, id)                             \
-    static void dfc_scene_enter_trace_##name(void* context) {   \
-        FURI_LOG_I(DFC_NAV_TAG, "scene " #id);                  \
-        prefix##_scene_##name##_on_enter(context);              \
+#define ADD_SCENE(prefix, name, id)                           \
+    static void dfc_scene_enter_trace_##name(void* context) { \
+        FURI_LOG_I(DFC_NAV_TAG, "scene " #id);                \
+        prefix##_scene_##name##_on_enter(context);            \
     }
 #include "dfc_scene_config.h"
 #undef ADD_SCENE
