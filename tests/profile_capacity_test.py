@@ -7,10 +7,19 @@ import sys
 import tempfile
 import unittest
 
-from probe_dfcb import ROOT, build_tool
+from probe_dfcb import ROOT, build_tool, flipper_defines
 
 
 class ProfileCapacityTests(unittest.TestCase):
+    def test_flipper_capacity_contract(self):
+        definitions = dict(value[2:].split("=", 1) for value in flipper_defines())
+        self.assertEqual(definitions["DFC_MAX_APPS"], "16")
+        self.assertEqual(definitions["DFC_MAX_FILES"], "30")
+        self.assertEqual(definitions["DFC_MAX_KEYS"], "8")
+        self.assertEqual(definitions["DFC_FILE_POOL_SIZE"], "4096")
+        self.assertEqual(definitions["DFC_KEY_POOL_SIZE"], "1024")
+        self.assertEqual(definitions["DFC_MAX_FILE_DATA"], "1024")
+
     def test_sixteen_apps_twenty_eight_files_round_trip(self):
         with tempfile.TemporaryDirectory(prefix="dfc-profile-") as tmp:
             temporary = Path(tmp)
