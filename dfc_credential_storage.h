@@ -20,6 +20,11 @@ typedef enum {
     DfcCredentialLoadStatusMalformedFile,
     DfcCredentialLoadStatusUnsupportedAuthMode,
     DfcCredentialLoadStatusCodecUnavailable,
+    // Well formed, but the stored ATS names an answer to RATS this engine cannot
+    // transmit (a frame wait time it cannot meet, NAD handling it lacks, or a
+    // length octet that does not match the ATS). Distinct from the generic
+    // unsupported-format so the user is told the ATS is the reason.
+    DfcCredentialLoadStatusUnsupportedAts,
     // Well formed and understood, but larger than this build can hold. Distinct
     // from malformed so a valid credential is never reported as a broken file.
     DfcCredentialLoadStatusCapacity,
@@ -37,6 +42,9 @@ void dfc_credential_storage_deinit(void);
 
 bool dfc_credential_save(DfcCredential* credential, const char* dev_name);
 bool dfc_credential_save_loaded(DfcCredential* credential);
+// True when the last successful save fell back to the binary (.dfcb) encoding
+// because the text form did not fit; the UI uses it to explain the file format.
+bool dfc_credential_storage_last_save_was_binary(void);
 bool dfc_credential_load_selected_file(DfcCredential* credential, DfcCredentialLoadStatus* status);
 bool dfc_credential_load_path(
     DfcCredential* credential,

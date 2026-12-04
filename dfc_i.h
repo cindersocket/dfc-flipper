@@ -11,7 +11,6 @@
 #include <gui/modules/popup.h>
 #include <gui/modules/loading.h>
 #include <gui/modules/text_input.h>
-#include <gui/modules/text_box.h>
 #include <gui/modules/widget.h>
 #include <gui/modules/file_browser.h>
 
@@ -34,6 +33,12 @@
 #include "scenes/dfc_scene.h"
 #include "des_cmac.h"
 #include "aes_cmac.h"
+
+// Shown on the About screen. Keep DFC_VERSION in step with fap_version in
+// application.fam, and DFC_REPO_URL with fap_weburl (and the QR image, which is
+// generated from this URL: see images/RepoQr.png).
+#define DFC_VERSION  "1.1.1"
+#define DFC_REPO_URL "https://github.com/cindersocket/dfc-flipper"
 
 enum DfcCustomEvent {
     // Reserve first 100 events for button types and indexes, starting from 0
@@ -66,14 +71,12 @@ struct Dfc {
 
     char text_store[DFC_FILE_NAME_MAX_LENGTH + 1];
     char credential_name[DFC_FILE_NAME_MAX_LENGTH + 1];
-    FuriString* text_box_store;
 
     // Common Views
     Submenu* submenu;
     Popup* popup;
     Loading* loading;
     TextInput* text_input;
-    TextBox* text_box;
     Widget* widget;
     FileBrowser* file_browser;
 
@@ -120,7 +123,6 @@ typedef enum {
     DfcViewPopup,
     DfcViewLoading,
     DfcViewTextInput,
-    DfcViewTextBox,
     DfcViewWidget,
     DfcViewFileBrowser,
 } DfcView;

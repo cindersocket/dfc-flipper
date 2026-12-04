@@ -11,7 +11,7 @@ The command builds and installs the FAP, compiles and verifies each fixture,
 uploads it below `/ext/apps_data/dfc/.hardware-test/`, launches directly into
 emulation, exercises it through PC/SC, writes console, JSON, and JUnit results,
 then removes only that test directory. Use `--suite matrix` for the 1 KiB
-authenticated/MACed read plus the full 2 KiB plain-read capacity case.
+authenticated/MACed read plus the 2 KiB plain-read stress case.
 
 The default is 10 smoke cycles or 3 matrix cycles. `--cycles N` overrides the
 count. Timing data is recorded but is not gated until a physical baseline has
@@ -43,11 +43,12 @@ the Flipper's heap available for emulation:
 python3 tests/compile_dfcb.py card.dfc card.dfcb
 ```
 
-The Flipper build accepts at most 2 applications, 8 files, 8 keys per
-application or at the PICC level, 2 KiB of total file payload, and 1 KiB in one
-file. Its ATS must advertise a 64 byte frame size, 106 kbit/s, FWI at least 8,
-and no NAD support. A 4 byte random UID needs ATQA `04 03` on air; a 7 byte UID
-uses `44 03` by default.
+The Flipper build accepts at most 16 applications, 30 files, 8 keys per
+application or at the PICC level, 4 KiB of total file payload, 1 KiB in one
+file, and 1 KiB of key material. Its ATS must advertise a 64 byte frame size,
+FWI at least 8, and no NAD support. The radio transmits at 106 kbit/s, though an
+ATS may retain higher-rate capability bytes. A 4 byte random UID needs ATQA
+`04 03` on air; a 7 byte UID uses `44 03` by default.
 
 Keep qFlipper screen streaming active throughout the run. For each credential
 in ascending payload and application count, load it, start emulation, send the
@@ -57,10 +58,10 @@ lines report free heap, minimum free heap, and largest free block before and
 after the allocations; a final "before" line without its matching "after"
 identifies the failing stage.
 
-The ladder reaches the current compiled cap of 2 KiB payload and 2
-applications. After selecting the generated `stress-a2-d2048.dfcb` on the
-Flipper, repeat the file-read check with `python3 tests/probe_pcsc_stress.py`
-on macOS.
+The ladder reaches the current 4 KiB payload cap and includes the observed
+16-application, 28-file, 3,740-byte shape as
+`stress-a16-f28-d3740.dfcb`. After selecting a generated fixture on the Flipper,
+repeat the file-read check with `python3 tests/probe_pcsc_stress.py` on macOS.
 
 With qFlipper streaming active on 2026-09-25, an earlier higher-capacity build
 loaded and emulated a four-application EV3 credential with 3 KiB of data and

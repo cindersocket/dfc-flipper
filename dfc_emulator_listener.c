@@ -16,6 +16,47 @@
 #define ISO14443_4A_NAD_MASK DFC_ISO14443_4A_NAD_MASK
 #define ISO_DEP_FRAME_MAX    62U // 64-byte FSC minus CRC_A
 
+// APDU/EV2 tracing, compiled out by default. Set to 1 (here or via -D) to log
+// every RX/TX frame and the post-command EV2 session state to the CLI (`log`).
+#ifndef DFC_DEBUG_APDU
+#define DFC_DEBUG_APDU 0
+#endif
+// Heavy per-frame hex dumps (RX/TX frame bytes). Separate flag, default OFF: the
+// per-frame snprintf loops run in the NFC radio callback and blow the ISO-DEP FWT on
+// chained commands (a 250-byte chained write + its dumps took ~245 ms vs ~77 ms FWT),
+// which desyncs the reader mid-enrollment. Keep OFF for a live reader; DFC_DEBUG_APDU
+// alone keeps the compact one-liners (command/counter/status) that cost no FWT.
+#ifndef DFC_DEBUG_APDU_HEX
+#define DFC_DEBUG_APDU_HEX 0
+#endif
+// Narrow diagnostic: hex of the INCOMING frame only (logged before processing, one
+// short snprintf per frame, ~5 ms). Unlike DFC_DEBUG_APDU_HEX it does not dump the
+// decrypted/response buffers, so it does not accumulate on a single response and
+// stays within the ISO-DEP FWT. Used to read the Length field and wire length of a
+// chained EV2 write without desyncing the reader. Default OFF.
+#ifndef DFC_DEBUG_RX_HEX
+#define DFC_DEBUG_RX_HEX 0
+#endif
+// Per-command processing-time probe. Logs AFTER the response is sent, so it does
+// NOT add latency before the response and cannot blow the ISO-DEP FWT (unlike
+// DFC_DEBUG_APDU/HEX which log before send). Measures prepare cycles (RX -> just
+// before send) in microseconds (64 MHz core) to find whether a big chained-write
+// decrypt+MAC exceeds the ~77 ms FWT at release speed. Default OFF.
+#ifndef DFC_DEBUG_TIMING
+#define DFC_DEBUG_TIMING 0
+#endif
+#if DFC_DEBUG_APDU_HEX || DFC_DEBUG_RX_HEX
+static void dfc_debug_log_hex(const char* label, const uint8_t* data, size_t len) {
+    char hex[3 * 64 + 1];
+    size_t n = len < 64 ? len : 64;
+    size_t o = 0;
+    for(size_t i = 0; i < n; i++)
+        o += (size_t)snprintf(hex + o, sizeof(hex) - o, "%02X ", data[i]);
+    hex[o] = '\0';
+    FURI_LOG_I(TAG, "%s[%u] %s%s", label, (unsigned)len, hex, len > n ? "..." : "");
+}
+#endif
+
 static void dfc_hardware_timing_add(DfcHardwareTiming* timing, uint32_t cycles) {
     timing->count++;
     timing->total_cycles += cycles;
@@ -105,6 +146,9 @@ static void send_next_i_response(Dfc* dfc, Iso14443_4aListener* listener) {
 
 static void send_i_response(Dfc* dfc, Iso14443_4aListener* listener, DfcByteBuf* response) {
     if(dfc_bytebuf_get_size_bytes(response) == 0) return;
+#if DFC_DEBUG_APDU_HEX
+    dfc_debug_log_hex("TX", dfc_bytebuf_get_data(response), dfc_bytebuf_get_size_bytes(response));
+#endif
 #if !__has_include(<lib/nfc/protocols/type_4_tag/type_4_tag.h>)
     dfc->iso_dep_picc_block = dfc->iso_dep_expected_pcd_block;
     dfc->iso_dep_expected_pcd_block ^= 1;
@@ -187,6 +231,13 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
                 dfc->iso_dep_command_len = 0;
                 dfc->iso_dep_response_offset = 0;
                 dfc->iso_dep_cid_valid = false;
+                // After echoing the DESELECT, return the radio to HALT so it
+                // answers the reader's follow-up WUPA and re-selection (a
+                // genuine chip does this; some access readers require the full
+                // DESELECT->WUPA->re-RATS cycle before granting access). The 4a
+                // listener drops back to Idle on this same frame so the
+                // re-selection's RATS is answered with the ATS.
+                ret = NfcCommandSleep;
             }
             break;
         }
@@ -309,9 +360,36 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
         const bool hardware_read_continuation = hardware_command == DFC_CMD_ADDITIONAL_FRAME &&
                                                 dfc->hardware_read_chain_active;
         const uint32_t hardware_prepare_start = DWT->CYCCNT;
+#if DFC_DEBUG_APDU_HEX || DFC_DEBUG_RX_HEX
+        dfc_debug_log_hex("RX", native_apdu, native_apdu_len);
+#endif
+        // Route through the EV2 secure-messaging envelope so EV2/EV3 secure
+        // sessions (enrollment, authenticated reads/writes) work on hardware.
+        // Stock 2.0.0 applies the envelope only in the FFI virtual PICC.
+#if DFC_ENABLE_EV2_SECURE_MESSAGING
+        if(!dfc_emulator_handle_command_secured(
+               emulator, native_apdu, native_apdu_len, tx_buffer, dfc)) {
+#else
         if(!dfc_emulator_handle_command(emulator, native_apdu, native_apdu_len, tx_buffer, dfc)) {
+#endif
             view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventEmulate);
         }
+#if DFC_DEBUG_APDU
+        FURI_LOG_I(
+            TAG,
+            "EV2 cmd=%02X sel=%d ev2act=%d ctr=%u plain=%d authk=%u rx=%u tx=%u ch=%d chlen=%u chexp=%u",
+            (unsigned)(native_apdu_len ? native_apdu[0] : 0),
+            (int)emulator->selected_application,
+            (int)emulator->ev2_session_active,
+            (unsigned)emulator->ev2_command_counter,
+            (int)emulator->ev2_response_plain,
+            (unsigned)emulator->ev2_authenticated_key_no,
+            (unsigned)native_apdu_len,
+            (unsigned)dfc_bytebuf_get_size_bytes(tx_buffer),
+            (int)emulator->command_chain_active,
+            (unsigned)emulator->command_chain_len,
+            (unsigned)emulator->command_chain_expected);
+#endif
         if(hardware_command == DFC_CMD_READ_DATA) {
             dfc->hardware_read_chain_active = emulator->pending_chain_offset <
                                               emulator->pending_chain_len;
@@ -319,6 +397,25 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
             dfc->hardware_read_chain_active = emulator->pending_chain_offset <
                                               emulator->pending_chain_len;
         }
+
+#if DFC_DEBUG_TIMING
+        // Capture the native response status and the native command bytes BEFORE
+        // the ISO-7816 wrap below rewrites tx_buffer (and possibly scratch_buffer,
+        // which native_apdu may point into). Printed post-send in the TMG block, so
+        // this stays FWT-safe. The status byte is the native DESFire SW (0x00 OK /
+        // 0xAF additional / else an error code), which pins why a CreateApplication
+        // was rejected; the APDU bytes carry the AID + KeySettings for that app.
+        const uint8_t dbg_status =
+            dfc_bytebuf_get_size_bytes(tx_buffer) ? dfc_bytebuf_get_data(tx_buffer)[0] : 0xFF;
+        char dbg_apdu[3 * 24 + 1];
+        {
+            size_t dn = native_apdu_len < 24 ? native_apdu_len : 24;
+            size_t o = 0;
+            for(size_t i = 0; i < dn; i++)
+                o += (size_t)snprintf(dbg_apdu + o, sizeof(dbg_apdu) - o, "%02X ", native_apdu[i]);
+            dbg_apdu[o] = '\0';
+        }
+#endif
 
         if(iso_wrapped) {
             size_t tx_len = dfc_bytebuf_get_size_bytes(tx_buffer);
@@ -350,6 +447,29 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
                 dfc_hardware_timing_for(dfc, hardware_command, hardware_read_continuation, true);
             if(timing) dfc_hardware_timing_add(timing, DWT->CYCCNT - hardware_send_start);
         }
+#if DFC_DEBUG_TIMING
+        // Post-send: measuring here never delays the response, so it is FWT-safe.
+        FURI_LOG_I(
+            TAG,
+            "TMG cmd=%02X rx=%u proc_us=%lu st=%02X ch=%d chlen=%u chexp=%u",
+            (unsigned)hardware_command,
+            (unsigned)native_apdu_len,
+            (unsigned long)((hardware_send_start - hardware_prepare_start) / 64u),
+            (unsigned)dbg_status,
+            (int)emulator->command_chain_active,
+            (unsigned)emulator->command_chain_len,
+            (unsigned)emulator->command_chain_expected);
+        // CreateApplication (0xCA): dump the native command so a rejected app shows
+        // its AID + KeySettings alongside the status, pinning the exact reject cause.
+        if(hardware_command == 0xCA) {
+            FURI_LOG_I(
+                TAG,
+                "CA apdu=%s st=%02X napps=%u",
+                dbg_apdu,
+                (unsigned)dbg_status,
+                (unsigned)emulator->credential->num_apps);
+        }
+#endif
         break;
     }
     case Iso14443_4aListenerEventTypeHalted:

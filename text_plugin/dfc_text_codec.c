@@ -129,6 +129,7 @@ static const DfcTextCodecPlugin codec = {
     .parse = dfc_text_parse,
 #else
     .write = dfc_text_write,
+    .write_stream = dfc_text_write_stream,
 #endif
     .status_name = dfc_text_status_name,
 };

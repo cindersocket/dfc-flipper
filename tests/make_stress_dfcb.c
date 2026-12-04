@@ -6,8 +6,11 @@
 #include "dfc_der.h"
 
 int main(int argc, char** argv) {
-    if(argc != 4 && argc != 5) {
-        fprintf(stderr, "usage: %s output.dfcb app-count file-bytes [generation]\n", argv[0]);
+    if(argc < 4 || argc > 6) {
+        fprintf(
+            stderr,
+            "usage: %s output.dfcb app-count file-bytes [generation [file-count]]\n",
+            argv[0]);
         return 2;
     }
 
@@ -16,8 +19,16 @@ int main(int argc, char** argv) {
     if(*end || app_count == 0 || app_count > DFC_MAX_APPS) return 2;
     unsigned long file_bytes = strtoul(argv[3], &end, 10);
     if(*end || file_bytes > DFC_FILE_POOL_SIZE || file_bytes > DfcStorage8KByteCount) return 2;
-    unsigned long generation = argc == 5 ? strtoul(argv[4], &end, 10) : 1;
-    if((argc == 5 && *end) || generation < 1 || generation > 3) return 2;
+    unsigned long generation = 1;
+    if(argc >= 5) generation = strtoul(argv[4], &end, 10);
+    if((argc >= 5 && *end) || generation < 1 || generation > 3) return 2;
+    unsigned long file_count = 0;
+    if(argc == 6) {
+        file_count = strtoul(argv[5], &end, 10);
+        if(*end || file_count > DFC_MAX_FILES || (file_count == 0) != (file_bytes == 0)) return 2;
+    } else if(file_bytes) {
+        file_count = (file_bytes + DFC_MAX_FILE_DATA - 1) / DFC_MAX_FILE_DATA;
+    }
 
     DfcCredential* credential = dfc_credential_alloc();
     if(!credential) return 1;
@@ -37,11 +48,15 @@ int main(int argc, char** argv) {
     }
 
     unsigned long remaining = file_bytes;
-    for(uint8_t number = 0; remaining; number++) {
-        size_t length = remaining > DFC_MAX_FILE_DATA ? DFC_MAX_FILE_DATA : remaining;
-        DfcFile* file = dfc_credential_create_file(credential, 0, number);
+    for(unsigned long i = 0; i < file_count; i++) {
+        const unsigned long files_left = file_count - i;
+        size_t length = (remaining + files_left - 1) / files_left;
+        if(length > DFC_MAX_FILE_DATA) length = DFC_MAX_FILE_DATA;
+        const size_t app_index = i % app_count;
+        const uint8_t number = (uint8_t)(i / app_count);
+        DfcFile* file = dfc_credential_create_file(credential, app_index, number);
         if(!file || !dfc_file_resize(credential, file, length)) {
-            fprintf(stderr, "cannot add file %u\n", number);
+            fprintf(stderr, "cannot add file %u to application %zu\n", number, app_index);
             return 1;
         }
         file->type = 0x00;
@@ -65,7 +80,12 @@ int main(int argc, char** argv) {
     FILE* output = fopen(argv[1], "wb");
     if(!output || fwrite(data, 1, size, output) != size || fclose(output)) return 1;
     printf(
-        "%s: %lu apps, %lu file bytes, %zu encoded bytes\n", argv[1], app_count, file_bytes, size);
+        "%s: %lu apps, %lu files, %lu file bytes, %zu encoded bytes\n",
+        argv[1],
+        app_count,
+        file_count,
+        file_bytes,
+        size);
     free(data);
     dfc_credential_free(credential);
     return 0;

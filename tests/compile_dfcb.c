@@ -20,6 +20,14 @@ int main(int argc, char** argv) {
     if(!text || fread(text, 1, input_len, input) != input_len || fclose(input)) return 1;
     text[input_len] = '\0';
 
+    if(dfc_credential_content_is_binary((const uint8_t*)text, input_len)) {
+        fprintf(
+            stderr,
+            "%s is a binary .dfcb already; use decompile_dfcb to make a .dfc from it\n",
+            argv[1]);
+        return 1;
+    }
+
     DfcCredential* credential = dfc_credential_alloc();
     if(!credential) return 1;
     DfcTextError detail = {0};

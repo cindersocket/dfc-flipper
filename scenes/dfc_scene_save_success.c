@@ -13,7 +13,15 @@ void dfc_scene_save_success_on_enter(void* context) {
     // Setup view
     Popup* popup = dfc->popup;
     popup_set_icon(popup, 32, 5, &I_DolphinNice_96x59);
-    popup_set_header(popup, "Saved!", 13, 22, AlignLeft, AlignBottom);
+    // A big credential is saved as binary (.dfcb); say so, since it reads back on a
+    // PC (tests/decompile_dfcb.py) rather than as editable text on the device.
+    popup_set_header(
+        popup,
+        dfc_credential_storage_last_save_was_binary() ? "Saved (.dfcb)" : "Saved!",
+        13,
+        22,
+        AlignLeft,
+        AlignBottom);
     popup_set_timeout(popup, 1500);
     popup_set_context(popup, dfc);
     popup_set_callback(popup, dfc_scene_save_success_popup_callback);
