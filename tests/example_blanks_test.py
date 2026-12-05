@@ -14,7 +14,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BLANKS = ROOT / "examples/blank-cards"
+BLANKS = ROOT / "examples/blank_cards"
 COMPILE = ROOT / "tests/compile_dfcb.py"
 
 
@@ -29,7 +29,7 @@ def compile_dfc(source: Path, output: Path) -> subprocess.CompletedProcess:
 class ExampleBlankTests(unittest.TestCase):
     def setUp(self):
         self.sources = sorted(BLANKS.glob("*.dfc"))
-        self.assertTrue(self.sources, "no blank .dfc under examples/blank-cards")
+        self.assertTrue(self.sources, "no blank .dfc under examples/blank_cards")
 
     def test_every_blank_compiles_within_firmware_limits(self):
         with tempfile.TemporaryDirectory(prefix="blank-test-") as tmp:
