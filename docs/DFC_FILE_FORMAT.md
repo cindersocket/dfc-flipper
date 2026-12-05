@@ -156,7 +156,7 @@ Then type-specific fields:
 ## 8. Blank-card examples
 
 Ready-to-use blank cards (no application, default all-zero master key) are in
-[`examples/blank-cards/`](../examples/blank-cards/). Each one validates with
+[`examples/blank_cards/`](../examples/blank_cards/). Each one validates with
 `tests/compile_dfcb.py` and loads on the device.
 
 | File | Generation | Storage | Master-key crypto | Auth commands |
