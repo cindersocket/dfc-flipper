@@ -32,6 +32,12 @@ DFC_CDEFINES = [
     # for any live-reader run; only enable for local-sim/host debugging where there
     # is no FWT deadline.
     ("DFC_DEBUG_APDU", "0"),
+    # DFC_DEBUG_TIMING logs one post-send "TMG cmd=.. rx=.. proc_us=.. st=.." line
+    # per command (and the native APDU for CreateApplication). It measures AFTER the
+    # response is sent, so it is FWT-safe, unlike DFC_DEBUG_APDU. It does enlarge the
+    # FAP, so keep it at 0 for release / tight-heap builds and enable only to probe
+    # per-command processing time or a reject status on hardware.
+    ("DFC_DEBUG_TIMING", "0"),
     # Disable EV2/EV3 features an access-control (multi-application) credential never uses, to
     # reclaim heap + code so a 16-application credential and the text codec plugin
     # both fit in the (tighter) 2.0.0 FAP heap. The multi-application captures only ever use

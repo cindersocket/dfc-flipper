@@ -405,8 +405,12 @@ NfcCommand dfc_worker_listener_callback(NfcGenericEvent event, void* context) {
         // this stays FWT-safe. The status byte is the native DESFire SW (0x00 OK /
         // 0xAF additional / else an error code), which pins why a CreateApplication
         // was rejected; the APDU bytes carry the AID + KeySettings for that app.
+        // The native DESFire status is the first byte AFTER the ISO-DEP prefix the
+        // hardware path staged (offset bytes: PCB [+ CID]); the type-4 path has no
+        // prefix (offset 0). Reading [0] would log the I-block PCB, not the SW.
+        const size_t dbg_tx_len = dfc_bytebuf_get_size_bytes(tx_buffer);
         const uint8_t dbg_status =
-            dfc_bytebuf_get_size_bytes(tx_buffer) ? dfc_bytebuf_get_data(tx_buffer)[0] : 0xFF;
+            dbg_tx_len > offset ? dfc_bytebuf_get_data(tx_buffer)[offset] : 0xFF;
         char dbg_apdu[3 * 24 + 1];
         {
             size_t dn = native_apdu_len < 24 ? native_apdu_len : 24;
