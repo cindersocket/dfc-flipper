@@ -11,7 +11,18 @@ tests/test_*
 tests/dfc_virtual_picc_host
 tests/run_vectors
 tests/dfc_probe
+tests/compile_dfcb.exe
+tests/decompile_dfcb.exe
 
 # Python bytecode from the corpus tools
 __pycache__/
 *.pyc
+
+# Real site card data (UIDs, keys, layout) — keep local only, never commit.
+# Root-anchored so the generic blanks under examples/ stay trackable.
+/*.dfc
+/*.dfcb
+/*.json
+/*.pm3.json
+/*.pm3-write.cmd
+/our-fixes-backup/

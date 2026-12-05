@@ -17,8 +17,8 @@ Authenticate legacy DES / ISO 3DES / AES, ReadData).
 standard DESFire factory default). If you know a card's application AID,
 ISO AID, key settings, authentication mode, and keys, save them as a
 `.dfc` credential file (see `example.dfc`) and place it into
-`SD Card/apps_data/dfc/`. A `.dfc` file is compiled to the compact binary
-encoding when it is loaded; a pre-compiled `.dfcb` file is also accepted.
+`SD Card/apps_data/dfc/`. The app parses `.dfc` directly into its credential
+model; a pre-compiled `.dfcb` file is also accepted.
 
 - **No saved credential**: the app uses the all-zero DES key at key 0, PICC
   level (AID `00 00 00`) for blank-card emulation.
@@ -37,16 +37,18 @@ encoding when it is loaded; a pre-compiled `.dfcb` file is also accepted.
 The Flipper build uses the full EV3 core profile, including EV1 and EV2
 commands. It includes D40 DES, ISO 3DES, AES and EV2 authentication, ISO 7816
 commands, and standard, backup, value, and record files. A credential can hold
-at most 2 applications, 8 files across the card, 8 keys per application or at
-the PICC level, 2 KiB of file payload in total, 1 KiB in one file, and 384 bytes
-of key material. `.dfc` and `.dfcb` files are limited to 16 KiB on the Flipper.
-Large text credentials can exceed the available heap during on-device
-compilation; compile them to `.dfcb` on the host with `tests/compile_dfcb.py`.
+at most 16 applications, 30 files across the card, 8 keys per application or at
+the PICC level, 4 KiB of file payload in total, 1 KiB in one file, and 1 KiB of
+key material. `.dfc` and `.dfcb` files are limited to 16 KiB on the Flipper.
+These are model limits; a particular credential must also fit the device's
+available heap. Compile large text credentials to `.dfcb` on the host with
+`tests/compile_dfcb.py` to leave more heap available during loading.
 
-The NFC listener supports a 64 byte ISO-DEP frame, 106 kbit/s, FWI 8 or
-greater, CID, and no NAD. The app rejects an ATS that advertises more than the
-listener can deliver. EV2 and EV3 hardware command coverage is still being
-measured with physical readers.
+The NFC listener uses a 64 byte ISO-DEP frame and transmits at 106 kbit/s. An ATS
+must name that frame size, FWI 8 or greater, and no NAD; optional higher-rate
+capability bytes are preserved for readers that remain at or negotiate down to
+106 kbit/s. CID is supported. EV2 and EV3 hardware command coverage is still
+being measured with physical readers.
 
 The reader currently authenticates with key 0 in the primary application and
 reads its configured files. Emulation uses only keys embedded in the selected
@@ -130,13 +132,16 @@ are packed into the app by `ufbt`.
 The firmware linker assigns 192 KiB of SRAM1, shared with the firmware and
 loaded apps; its heap is smaller after the firmware starts. The emulator
 allocates transaction snapshots and chained-command storage only when needed.
-Text loading releases the parser plugin and source before allocating its binary
-round-trip copy.
-An earlier higher-capacity build loaded and answered a four-application EV3
-credential with 3 KiB of file data while qFlipper screen streaming was active;
-4 KiB binary credentials could not be loaded reliably. The reduced limits above
-preserve more heap for emulation. Larger capacities need device measurements
-before enabling them.
+Text loading opens the parser plugin before allocating the source buffer, parses
+directly into the credential model, then releases both before emulation.
+
+The current limits are sized for an observed 16-application, 28-file credential
+with 3,740 bytes of file data. The host suite builds, encodes, decodes, and
+probes that shape. Earlier physical testing loaded and answered a
+four-application EV3 credential with 3 KiB of file data while qFlipper screen
+streaming was active, but 4 KiB binary credentials could not be loaded reliably
+on that older build. The larger current shape still needs a closed-loop device
+run before it is considered physically validated.
 
 
 ## License boundary

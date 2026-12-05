@@ -4,6 +4,7 @@
  * load and save paths, and the dialogs a failure shows.
  */
 #include "dfc_credential_storage.h"
+#include "dfc_credential_policy.h"
 
 #include <furi.h>
 #include <furi/core/memmgr.h>
@@ -96,7 +97,7 @@ static bool dfc_text_codec_open(DfcTextCodec* codec, bool for_write) {
     }
     codec->api = plugin_manager_get_ep(codec->manager, 0);
     if(!codec->api || !codec->api->bind || !codec->api->status_name ||
-       (for_write ? !codec->api->write : !codec->api->parse)) {
+       (for_write ? !codec->api->write_stream : !codec->api->parse)) {
         plugin_manager_free(codec->manager);
         codec->manager = NULL;
         codec->api = NULL;
@@ -151,25 +152,7 @@ static bool dfc_credential_has_heap_for(size_t allocation, size_t reserve) {
 }
 
 static bool dfc_credential_ats_is_radio_supported(const DfcCredential* credential) {
-    if(credential->picc_ats_len == 0) return true;
-    const uint8_t* ats = credential->picc_ats;
-    size_t length = credential->picc_ats_len;
-    if(length < 2 || ats[0] != length) return false;
-    uint8_t t0 = ats[1];
-    if((t0 & 0x0F) != 5) return false; // 64-byte frame size used by this listener.
-    size_t offset = 2;
-    if(t0 & 0x10) {
-        if(offset >= length || ats[offset++] != 0) return false; // 106 kbit/s only.
-    }
-    if(t0 & 0x20) {
-        if(offset >= length || (ats[offset++] >> 4) < 8) return false;
-    } else {
-        return false; // The default frame wait time is too short for this app.
-    }
-    if(t0 & 0x40) {
-        if(offset >= length || (ats[offset++] & 0x01)) return false; // No NAD handling.
-    }
-    return true;
+    return dfc_ats_is_radio_supported(credential->picc_ats, credential->picc_ats_len);
 }
 
 static DfcCredentialLoadStatus dfc_credential_status_for(DfcTextStatus status) {
@@ -186,44 +169,121 @@ static DfcCredentialLoadStatus dfc_credential_status_for(DfcTextStatus status) {
     }
 }
 
-static bool dfc_credential_write_file(DfcCredential* credential, const char* path) {
-    bool saved = false;
-    char* text = NULL;
-    DfcTextCodec codec = {0};
+// Write `len` bytes at `path`, creating or truncating it. Shared by the text and
+// binary encoders so there is one place that touches storage.
+static bool dfc_credential_write_bytes(const char* path, const void* buf, size_t len) {
     File* file = storage_file_alloc(store.storage);
-
-    do {
-        if(!dfc_text_codec_open(&codec, true)) break;
-        size_t needed = 0;
-        DfcTextStatus st = codec.api->write(credential, NULL, 0, &needed);
-        if(st != DfcTextCapacity && st != DfcTextOk) {
-            FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
-            break;
-        }
-        if(needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE) break;
-        text = malloc(needed + 1);
-        if(!text) break;
-        size_t len = 0;
-        st = codec.api->write(credential, text, needed + 1, &len);
-        if(st != DfcTextOk) {
-            FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
-            break;
-        }
-        dfc_text_codec_close(&codec);
-
-        if(!storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) break;
-        if(storage_file_write(file, text, len) != len) break;
-        saved = true;
-    } while(false);
-
-    if(!saved) {
-        dialog_message_show_storage_error(store.dialogs, "Can not save\nfile");
+    bool ok = false;
+    if(storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        ok = storage_file_write(file, buf, len) == len;
     }
-    if(text) free(text);
-    dfc_text_codec_close(&codec);
     storage_file_close(file);
     storage_file_free(file);
+    return ok;
+}
+
+// Sink for the streaming text writer: appends each chunk straight to the open file.
+typedef struct {
+    File* file;
+    bool failed;
+} DfcTextFileSink;
+
+static bool dfc_text_file_sink(void* context, const char* data, size_t len) {
+    DfcTextFileSink* sink = context;
+    if(sink->failed) return false;
+    if(storage_file_write(sink->file, data, len) != len) {
+        sink->failed = true;
+        return false;
+    }
+    return true;
+}
+
+// Render the credential as text (.dfc), streaming it straight to the file. This
+// still needs the ~14 KB text-codec plugin, but no longer a whole-document buffer,
+// so only the plugin (not a second 16 KB allocation) can run the lean heap out; the
+// caller falls back to the binary encoding when even the plugin will not load.
+static bool dfc_credential_write_text_file(DfcCredential* credential, const char* path) {
+    DfcTextCodec codec = {0};
+    if(!dfc_text_codec_open(&codec, true)) return false;
+
+    bool saved = false;
+    File* file = storage_file_alloc(store.storage);
+    if(storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        DfcTextFileSink sink = {file, false};
+        DfcTextStatus st = codec.api->write_stream(credential, dfc_text_file_sink, &sink);
+        if(st != DfcTextOk && !sink.failed) {
+            FURI_LOG_E(TAG, "cannot render credential: %s", codec.api->status_name(st));
+        }
+        saved = st == DfcTextOk && !sink.failed;
+    }
+
+    storage_file_close(file);
+    storage_file_free(file);
+    dfc_text_codec_close(&codec);
+
+    // A streamed write that stopped partway leaves a truncated .dfc; remove it so the
+    // binary fallback's file is the only one left and no half file can be loaded.
+    if(!saved) storage_simply_remove(store.storage, path);
     return saved;
+}
+
+// Render the credential as the compact binary (.dfcb). The DER encoder needs no
+// plugin and ~3 KB, so a large multi-application credential that the text path
+// cannot render still saves here.
+static bool dfc_credential_write_binary_file(DfcCredential* credential, const char* path) {
+    size_t needed = 0;
+    if(dfc_der_encoded_size(credential, &needed) != DfcDerOk) return false;
+    if(needed == 0 || needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE) return false;
+    uint8_t* buf = malloc(needed);
+    if(!buf) return false;
+    size_t len = 0;
+    bool saved = dfc_der_encode(credential, buf, needed, &len) == DfcDerOk &&
+                 dfc_credential_write_bytes(path, buf, len);
+    free(buf);
+    return saved;
+}
+
+// Save the credential, preferring the human-readable text (.dfc). When the text
+// encoding cannot be produced (a big credential leaves no heap for the codec plugin
+// or the whole-file buffer, or it exceeds the 16 KiB limit) fall back to the binary
+// (.dfcb), which the loader accepts too, so a save never fails on a valid credential.
+// `path` is updated to the file actually written.
+// Format the most recent successful save used, so the success screen can tell the
+// user a big credential was written as binary (readable on a PC, not on the device).
+static bool s_last_save_binary = false;
+
+static bool dfc_credential_write_file(DfcCredential* credential, FuriString* path) {
+    if(dfc_credential_write_text_file(credential, furi_string_get_cstr(path))) {
+        s_last_save_binary = false;
+        return true;
+    }
+
+    FuriString* binary_path = furi_string_alloc_set(path);
+    if(furi_string_end_with(binary_path, DFC_APP_EXTENSION)) {
+        furi_string_left(binary_path, furi_string_size(binary_path) - strlen(DFC_APP_EXTENSION));
+    }
+    furi_string_cat_str(binary_path, DFC_BINARY_EXTENSION);
+
+    bool saved = dfc_credential_write_binary_file(credential, furi_string_get_cstr(binary_path));
+    if(saved) {
+        furi_string_set(path, binary_path);
+        s_last_save_binary = true;
+    } else {
+        // Binary needs no plugin and ~3 KB, so if it also failed the credential is
+        // either too large for this build or the storage write itself failed.
+        size_t needed = 0;
+        bool too_large = dfc_der_encoded_size(credential, &needed) != DfcDerOk ||
+                         needed > DFC_FLIPPER_CREDENTIAL_MAX_SIZE;
+        dialog_message_show_storage_error(
+            store.dialogs,
+            too_large ? "Too large to save\non this device" : "Storage error,\ncannot save");
+    }
+    furi_string_free(binary_path);
+    return saved;
+}
+
+bool dfc_credential_storage_last_save_was_binary(void) {
+    return s_last_save_binary;
 }
 
 bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
@@ -236,7 +296,7 @@ bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
             path, "%s/%s%s", STORAGE_APP_DATA_PATH_PREFIX, dev_name, DFC_APP_EXTENSION);
     }
 
-    bool saved = dfc_credential_write_file(credential, furi_string_get_cstr(path));
+    bool saved = dfc_credential_write_file(credential, path);
     if(saved) {
         furi_string_set(store.load_path, path);
         dfc_credential_clear_dirty(credential);
@@ -248,15 +308,15 @@ bool dfc_credential_save(DfcCredential* credential, const char* dev_name) {
 bool dfc_credential_save_loaded(DfcCredential* credential) {
     if(furi_string_empty(store.load_path)) return false;
 
-    // Saving always writes text, so a credential loaded from compiled octets is
-    // saved beside them rather than overwriting them with a different encoding.
+    // Prefer rewriting as text beside a compiled octet file rather than overwriting
+    // it; dfc_credential_write_file falls back to binary if the text cannot be built.
     FuriString* path = furi_string_alloc_set(store.load_path);
     if(furi_string_end_with(path, DFC_BINARY_EXTENSION)) {
         furi_string_left(path, furi_string_size(path) - strlen(DFC_BINARY_EXTENSION));
         furi_string_cat_str(path, DFC_APP_EXTENSION);
     }
 
-    bool saved = dfc_credential_write_file(credential, furi_string_get_cstr(path));
+    bool saved = dfc_credential_write_file(credential, path);
     if(saved) {
         furi_string_set(store.load_path, path);
         dfc_credential_clear_dirty(credential);
@@ -315,23 +375,79 @@ static uint8_t* dfc_credential_read_whole_file(
     return buffer;
 }
 
+// Read only the first octet so the file can be classified (binary DER vs text)
+// before any heap is committed to a whole-file buffer. For a text credential
+// this lets the caller load the ~14 KB import codec plugin while the heap is at
+// its freshest (the file is not resident yet), which is what lets the plugin's
+// .text section find a large enough contiguous block on the tighter 2.0.0 FAP
+// heap. The file is reopened for the full read; the extra open is cheap.
+static bool dfc_credential_peek_first_octet(
+    const char* path,
+    uint8_t* out_first,
+    DfcCredentialLoadStatus* status) {
+    bool ok = false;
+    File* file = storage_file_alloc(store.storage);
+
+    do {
+        if(!storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+            if(status) *status = DfcCredentialLoadStatusOpenFailed;
+            break;
+        }
+        if(storage_file_size(file) == 0) {
+            if(status) *status = DfcCredentialLoadStatusMalformedFile;
+            break;
+        }
+        if(storage_file_read(file, out_first, 1) != 1) {
+            if(status) *status = DfcCredentialLoadStatusOpenFailed;
+            break;
+        }
+        ok = true;
+    } while(false);
+
+    storage_file_close(file);
+    storage_file_free(file);
+    return ok;
+}
+
 static bool dfc_credential_file_load(
     DfcCredential* credential,
     FuriString* path,
     DfcCredentialLoadStatus* status) {
     bool parsed = false;
     size_t raw_len = 0;
+    uint8_t* raw = NULL;
     DfcTextCodec codec = {0};
+    const char* path_cstr = furi_string_get_cstr(path);
 
     if(status) *status = DfcCredentialLoadStatusMalformedFile;
 
     dfc_log_memory("before credential read");
-    uint8_t* raw = dfc_credential_read_whole_file(furi_string_get_cstr(path), &raw_len, status);
-    if(!raw) return false;
-    dfc_log_memory("after credential read");
+
+    // Classify the file from its first octet before allocating the whole-file
+    // buffer, so the text path can load its codec plugin while the heap is
+    // freshest. The binary (DER) path needs no plugin at all.
+    uint8_t first_octet = 0;
+    if(!dfc_credential_peek_first_octet(path_cstr, &first_octet, status)) return false;
+    const bool is_binary = (first_octet == DFC_BINARY_FIRST_OCTET);
 
     do {
-        if(raw[0] == DFC_BINARY_FIRST_OCTET) {
+        if(!is_binary) {
+            // Open the import codec plugin here, BEFORE the whole-file buffer is
+            // read, so its ~14 KB load sees the largest contiguous block the
+            // heap can offer. Holding the file during this load is what pushed
+            // the plugin's .text allocation over the edge on 2.0.0.
+            if(!dfc_text_codec_open(&codec, false)) {
+                if(status) *status = DfcCredentialLoadStatusCodecUnavailable;
+                break;
+            }
+            dfc_log_memory("after codec open");
+        }
+
+        raw = dfc_credential_read_whole_file(path_cstr, &raw_len, status);
+        if(!raw) break;
+        dfc_log_memory("after credential read");
+
+        if(is_binary) {
             DfcDerStatus decoded = dfc_der_decode(credential, raw, raw_len);
             if(decoded != DfcDerOk) {
                 FURI_LOG_E(TAG, "binary rejected: %s", dfc_der_status_name(decoded));
@@ -339,10 +455,6 @@ static bool dfc_credential_file_load(
                 break;
             }
         } else {
-            if(!dfc_text_codec_open(&codec, false)) {
-                if(status) *status = DfcCredentialLoadStatusCodecUnavailable;
-                break;
-            }
             DfcTextError detail = {0};
             DfcTextStatus text_status =
                 codec.api->parse(credential, (const char*)raw, raw_len, &detail);
@@ -361,13 +473,14 @@ static bool dfc_credential_file_load(
         if(!dfc_desfire_uid_is_detectable(credential->uid, credential->uid_len)) break;
         if(!dfc_credential_picc_ats_is_consistent(credential)) {
             // Well formed, but naming an answer to RATS this engine will not
-            // transmit, which is the unsupported class rather than a broken file.
+            // transmit, which is the unsupported-ATS class rather than a broken file.
             FURI_LOG_E(TAG, "user ATS length octet does not describe the ATS");
-            if(status) *status = DfcCredentialLoadStatusUnsupportedFormat;
+            if(status) *status = DfcCredentialLoadStatusUnsupportedAts;
             break;
         }
         if(!dfc_credential_ats_is_radio_supported(credential)) {
-            if(status) *status = DfcCredentialLoadStatusUnsupportedFormat;
+            FURI_LOG_E(TAG, "user ATS names a frame wait time or NAD this engine cannot honor");
+            if(status) *status = DfcCredentialLoadStatusUnsupportedAts;
             break;
         }
 

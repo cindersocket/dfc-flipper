@@ -1,9 +1,10 @@
 #include "dfc_i.h"
+#include "dfc_launch_policy.h"
 #include <furi/core/memmgr.h>
 #include <storage/storage.h>
+#include <toolbox/path.h>
 
 #define TAG                         "Dfc"
-#define DFC_HARDWARE_TEST_ARGUMENT  "--hardware-test "
 #define DFC_HARDWARE_TEST_DIRECTORY "/ext/apps_data/dfc/.hardware-test/"
 #define DFC_HARDWARE_PROFILE_PATH   DFC_HARDWARE_TEST_DIRECTORY "profile.csv"
 
@@ -141,12 +142,6 @@ Dfc* dfc_alloc() {
     view_dispatcher_add_view(
         dfc->view_dispatcher, DfcViewTextInput, text_input_get_view(dfc->text_input));
 
-    // TextBox
-    dfc->text_box = text_box_alloc();
-    view_dispatcher_add_view(
-        dfc->view_dispatcher, DfcViewTextBox, text_box_get_view(dfc->text_box));
-    dfc->text_box_store = furi_string_alloc();
-
     // Custom Widget
     dfc->widget = widget_alloc();
     view_dispatcher_add_view(dfc->view_dispatcher, DfcViewWidget, widget_get_view(dfc->widget));
@@ -204,11 +199,6 @@ void dfc_free(Dfc* dfc) {
     // TextInput
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextInput);
     text_input_free(dfc->text_input);
-
-    // TextBox
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextBox);
-    text_box_free(dfc->text_box);
-    furi_string_free(dfc->text_box_store);
 
     // Custom Widget
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
@@ -288,23 +278,6 @@ void dfc_show_loading_popup(void* context, bool show) {
     }
 }
 
-static const char* dfc_hardware_test_path(const char* args) {
-    if(!args) return NULL;
-    const size_t argument_length = strlen(DFC_HARDWARE_TEST_ARGUMENT);
-    if(strncmp(args, DFC_HARDWARE_TEST_ARGUMENT, argument_length) != 0) return NULL;
-
-    const char* path = args + argument_length;
-    const size_t directory_length = strlen(DFC_HARDWARE_TEST_DIRECTORY);
-    const size_t path_length = strlen(path);
-    const size_t extension_length = strlen(DFC_BINARY_EXTENSION);
-    if(strncmp(path, DFC_HARDWARE_TEST_DIRECTORY, directory_length) != 0 ||
-       path_length <= directory_length + extension_length || strstr(path, "..") ||
-       strcmp(path + path_length - extension_length, DFC_BINARY_EXTENSION) != 0) {
-        return NULL;
-    }
-    return path;
-}
-
 int32_t dfc_app(void* p) {
     const char* args = p;
     dfc_log_memory("before app alloc");
@@ -312,15 +285,35 @@ int32_t dfc_app(void* p) {
     dfc_log_memory("after app alloc");
 
     if(args && args[0]) {
-        const char* fixture_path = dfc_hardware_test_path(args);
-        DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;
-        if(!fixture_path || !dfc_credential_load_path(dfc->credential, fixture_path, &status)) {
-            FURI_LOG_E(TAG, "hardware test fixture rejected: %u", (unsigned)status);
-            dfc_free(dfc);
-            return 1;
+        const char* fixture_path = dfc_launch_hardware_test_path(args);
+        const char* emulate_path = fixture_path ? NULL : dfc_launch_emulate_path(args);
+        if(fixture_path || emulate_path) {
+            const char* path = fixture_path ? fixture_path : emulate_path;
+            DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;
+            if(!dfc_credential_load_path(dfc->credential, path, &status)) {
+                FURI_LOG_E(TAG, "launch credential rejected: %u", (unsigned)status);
+                dfc_free(dfc);
+                return 1;
+            }
+            // A hardware-test fixture keeps its special mutation handling; a plain
+            // "--emulate" credential behaves like one chosen from the menu, and is
+            // named from its file so the UI and navigation markers identify it.
+            if(fixture_path) {
+                dfc->hardware_test_mode = true;
+            } else {
+                FuriString* filename = furi_string_alloc();
+                path_extract_filename_no_ext(path, filename);
+                strlcpy(
+                    dfc->credential_name,
+                    furi_string_get_cstr(filename),
+                    sizeof(dfc->credential_name));
+                furi_string_free(filename);
+            }
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
+        } else {
+            FURI_LOG_E(TAG, "unrecognized launch argument");
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneMainMenu);
         }
-        dfc->hardware_test_mode = true;
-        scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
     } else {
         scene_manager_next_scene(dfc->scene_manager, DfcSceneMainMenu);
     }

@@ -24,11 +24,13 @@ void dfc_bytebuf_free(DfcByteBuf* b) {
 
 void dfc_bytebuf_reset(DfcByteBuf* b) {
     b->size_bytes = 0;
+    b->overflowed = false;
 }
 
 void dfc_bytebuf_append_bytes(DfcByteBuf* b, const uint8_t* data, size_t len) {
-    if(!b || (!data && len > 0) || b->size_bytes > DFC_BYTEBUF_MAX ||
-       len > DFC_BYTEBUF_MAX - b->size_bytes) {
+    if(!b || (!data && len > 0)) return;
+    if(b->size_bytes > DFC_BYTEBUF_MAX || len > DFC_BYTEBUF_MAX - b->size_bytes) {
+        b->overflowed = true; // a rejected append is signalled, not silently dropped
         return;
     }
     memcpy(b->data + b->size_bytes, data, len);
@@ -36,7 +38,11 @@ void dfc_bytebuf_append_bytes(DfcByteBuf* b, const uint8_t* data, size_t len) {
 }
 
 void dfc_bytebuf_append_byte(DfcByteBuf* b, uint8_t byte) {
-    if(!b || b->size_bytes >= DFC_BYTEBUF_MAX) return;
+    if(!b) return;
+    if(b->size_bytes >= DFC_BYTEBUF_MAX) {
+        b->overflowed = true;
+        return;
+    }
     b->data[b->size_bytes++] = byte;
 }
 
@@ -50,4 +56,8 @@ const uint8_t* dfc_bytebuf_get_data(const DfcByteBuf* b) {
 
 uint8_t dfc_bytebuf_get_byte(const DfcByteBuf* b, size_t index) {
     return b && index < b->size_bytes ? b->data[index] : 0;
+}
+
+bool dfc_bytebuf_overflowed(const DfcByteBuf* b) {
+    return b && b->overflowed;
 }
