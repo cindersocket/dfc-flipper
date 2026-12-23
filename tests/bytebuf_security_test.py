@@ -8,6 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CORE = Path(os.environ.get("DFC_CORE_DIR", ROOT / "lib/core")).resolve()
 HARNESS = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -32,6 +33,11 @@ int main(void) {
     dfc_bytebuf_append_bytes(buffer, &value, SIZE_MAX);
     assert(buffer->size_bytes == DFC_BYTEBUF_MAX);
     assert(dfc_bytebuf_get_byte(buffer, DFC_BYTEBUF_MAX) == 0);
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+    assert(dfc_bytebuf_overflowed(buffer));
+    dfc_bytebuf_reset(buffer);
+    assert(!dfc_bytebuf_overflowed(buffer));
+#endif
 
     dfc_bytebuf_free(buffer);
     return 0;
@@ -57,7 +63,7 @@ def main() -> None:
                 "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all",
                 f"-I{temp}",
-                f"-I{ROOT / 'lib/core/port'}",
+                f"-I{CORE / 'port'}",
                 str(ROOT / "port/dfc_bytebuf_flipper.c"),
                 str(harness),
                 "-o",

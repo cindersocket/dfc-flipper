@@ -24,11 +24,17 @@ void dfc_bytebuf_free(DfcByteBuf* b) {
 
 void dfc_bytebuf_reset(DfcByteBuf* b) {
     b->size_bytes = 0;
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+    b->overflowed = false;
+#endif
 }
 
 void dfc_bytebuf_append_bytes(DfcByteBuf* b, const uint8_t* data, size_t len) {
     if(!b || (!data && len > 0) || b->size_bytes > DFC_BYTEBUF_MAX ||
        len > DFC_BYTEBUF_MAX - b->size_bytes) {
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+        if(b) b->overflowed = true;
+#endif
         return;
     }
     memcpy(b->data + b->size_bytes, data, len);
@@ -36,7 +42,12 @@ void dfc_bytebuf_append_bytes(DfcByteBuf* b, const uint8_t* data, size_t len) {
 }
 
 void dfc_bytebuf_append_byte(DfcByteBuf* b, uint8_t byte) {
-    if(!b || b->size_bytes >= DFC_BYTEBUF_MAX) return;
+    if(!b || b->size_bytes >= DFC_BYTEBUF_MAX) {
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+        if(b) b->overflowed = true;
+#endif
+        return;
+    }
     b->data[b->size_bytes++] = byte;
 }
 
@@ -51,3 +62,9 @@ const uint8_t* dfc_bytebuf_get_data(const DfcByteBuf* b) {
 uint8_t dfc_bytebuf_get_byte(const DfcByteBuf* b, size_t index) {
     return b && index < b->size_bytes ? b->data[index] : 0;
 }
+
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+bool dfc_bytebuf_overflowed(const DfcByteBuf* b) {
+    return b && b->overflowed;
+}
+#endif
