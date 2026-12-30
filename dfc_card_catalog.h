@@ -32,7 +32,7 @@ typedef struct {
 typedef struct {
     const char* codec; // Reads and writes the card's file
     const char* engine; // Emulates the card
-    const char* reader; // Reads a real card, or NULL when this build has none
+    const char* reader; // Reads a real card
 } DfcCardBuild;
 
 // The builds that may hold a card of `type`, the smallest first, `*count` of them.

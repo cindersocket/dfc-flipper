@@ -80,7 +80,7 @@ DFC_FULL_CDEFINES = DFC_CARD_CDEFINES
 loader_cdefines, loader_libraries = dfc_core_plugin(app_root, "loader")
 
 # DFC_LOOPBACK=1 builds the development link: the CLI command `dfc` drives the
-# emulated card without a radio. For the app and the card engines only.
+# emulated card without a radio. For the app, the card engines and the readers.
 LOOPBACK = [("DFC_ENABLE_LOOPBACK", "1")] if os.getenv("DFC_LOOPBACK") == "1" else []
 
 App(
@@ -142,7 +142,9 @@ for appid, core, plugin_sources, more_cdefines in (
     ("dfc_card_desfire", "desfire_engine", ENGINE_SOURCES, DFC_DESFIRE_CDEFINES),
     ("dfc_codec_desfire_full", "desfire_codec", CODEC_SOURCES, DFC_FULL_CDEFINES),
     ("dfc_card_desfire_full", "desfire_engine", ENGINE_SOURCES, DFC_FULL_CDEFINES),
+    ("dfc_reader_ev1", "desfire_engine", READER_SOURCES, DFC_EV1_CDEFINES + READER),
     ("dfc_reader", "desfire_engine", READER_SOURCES, DFC_DESFIRE_CDEFINES + READER),
+    ("dfc_reader_full", "desfire_engine", READER_SOURCES, DFC_FULL_CDEFINES + READER),
     ("dfc_text_import", "text", TEXT_SOURCES, DFC_DESFIRE_CDEFINES + TEXT_IMPORT),
     ("dfc_text_export", "text", TEXT_SOURCES, DFC_DESFIRE_CDEFINES + TEXT_EXPORT),
 ):
@@ -150,7 +152,8 @@ for appid, core, plugin_sources, more_cdefines in (
     # A later definition of a name replaces the earlier one.
     merged = dict(plugin_cdefines)
     merged.update(more_cdefines)
-    merged.update(LOOPBACK if appid.startswith("dfc_card_") else [])
+    # The reader too, or an app with the link would take it for another version.
+    merged.update(LOOPBACK if core == "desfire_engine" else [])
     App(
         appid=appid,
         apptype=FlipperAppType.PLUGIN,

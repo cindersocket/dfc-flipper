@@ -160,6 +160,12 @@ def scenarios(title, kind):
         ("save a changed copy", None, load + change + ["menu Save Copy", "text third",
                                                        "timeout"]),
     ]
+    # No card comes, then one that the reader can not read, twice.
+    found.append(
+        ("read a card", None, load + ["menu Read Card", "back", "menu Read Card", "present",
+                                      "button left", "present", "back", "menu Info", "back",
+                                      "menu NFC Emulate", "fieldoff", "back"])
+    )
     emulate = [*WRITES, "fieldoff", "back", "menu Update File", "timeout"]
     found += [
         ("--emulate", f"--emulate {DATA}/card.dfc", emulate),

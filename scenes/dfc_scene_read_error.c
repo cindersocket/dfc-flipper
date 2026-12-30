@@ -17,8 +17,8 @@ void dfc_scene_read_error_on_enter(void* context) {
     Widget* widget = dfc->widget;
 
     // Send notification
-    notification_message(dfc->notifications, &sequence_success);
-    FuriString* primary_str = furi_string_alloc_set("Read Errror");
+    notification_message(dfc->notifications, &sequence_error);
+    FuriString* primary_str = furi_string_alloc_set("Read Error");
     FuriString* secondary_str = furi_string_alloc_set("Try again?");
 
     widget_add_button_element(
@@ -50,8 +50,9 @@ bool dfc_scene_read_error_on_event(void* context, SceneManagerEvent event) {
             consumed = scene_manager_previous_scene(dfc->scene_manager);
         }
     } else if(event.type == SceneManagerEventTypeBack) {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
-        consumed = true;
+        // To the menu of the card, which is as it was before the read.
+        consumed = scene_manager_search_and_switch_to_previous_scene(
+            dfc->scene_manager, DfcSceneSavedMenu);
     }
     return consumed;
 }

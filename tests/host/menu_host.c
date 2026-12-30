@@ -147,6 +147,7 @@ int main(void) {
     assert(offers("Save") && !offers("Save Copy") && !offers("Delete"));
     card.leave(&dfc);
     assert(choose(&dfc, &card, "NFC Emulate") == DfcSceneEmulate);
+    assert(choose(&dfc, &card, "Read Card") == DfcSceneRead);
     assert(choose(&dfc, &card, "Save") == DfcSceneSaveName);
     assert(choose(&dfc, &card, "Info") == DfcSceneInfo);
 

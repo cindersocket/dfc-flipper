@@ -44,12 +44,13 @@ bool dfc_scene_read_success_on_event(void* context, SceneManagerEvent event) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveName);
             consumed = true;
         } else if(event.event == GuiButtonTypeRight) {
-            scene_manager_next_scene(dfc->scene_manager, DfcSceneSavedMenu);
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
-        consumed = true;
+        // To the menu of the card, which now holds what was read.
+        consumed = scene_manager_search_and_switch_to_previous_scene(
+            dfc->scene_manager, DfcSceneSavedMenu);
     }
     return consumed;
 }

@@ -3,6 +3,7 @@
 // The menu of the open card, whether it came from a file or is a new one.
 enum SubmenuIndex {
     SubmenuIndexEmulate,
+    SubmenuIndexRead,
     SubmenuIndexSave,
     SubmenuIndexInfo,
     SubmenuIndexDelete,
@@ -21,6 +22,9 @@ void dfc_scene_saved_menu_on_enter(void* context) {
 
     submenu_add_item(
         submenu, "NFC Emulate", SubmenuIndexEmulate, dfc_scene_saved_menu_submenu_callback, dfc);
+    // Fills this card from a real one that its keys open.
+    submenu_add_item(
+        submenu, "Read Card", SubmenuIndexRead, dfc_scene_saved_menu_submenu_callback, dfc);
     submenu_add_item(
         submenu,
         has_file ? "Save Copy" : "Save",
@@ -48,6 +52,9 @@ bool dfc_scene_saved_menu_on_event(void* context, SceneManagerEvent event) {
 
         if(event.event == SubmenuIndexEmulate) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
+            consumed = true;
+        } else if(event.event == SubmenuIndexRead) {
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneRead);
             consumed = true;
         } else if(event.event == SubmenuIndexSave) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveName);

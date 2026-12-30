@@ -15,11 +15,6 @@
 const FlipperAppPluginDescriptor* dfc_card_codec_ep(void);
 const FlipperAppPluginDescriptor* dfc_card_plugin_ep(void);
 
-void dfc_port_notify(void* context, DfcEvent event) {
-    UNUSED(context);
-    UNUSED(event);
-}
-
 struct NfcPoller {
     DfcVirtualPiccSession* card;
 };
@@ -87,9 +82,15 @@ int main(int argc, char** argv) {
     void* credential = read_card(codec, argv[2], &status);
     if(!credential) return 2;
     Nfc* nfc = NULL;
+    void* before = malloc(codec->size);
+    memcpy(before, credential, codec->size);
     DfcRunningCard* reader = engine->start(credential, codec->layout, nfc, notify, NULL, &status);
     if(!reader) return 2;
     const bool changed = engine->stop(reader);
+    // A read that failed, half way or at once, leaves the credential as it was.
+    assert(changed == (result == DfcCardEventReadDone));
+    assert(changed || memcmp(before, credential, codec->size) == 0);
+    free(before);
     const bool ok = result == DfcCardEventReadDone && changed &&
                     write_card(codec, credential, argv[3]);
     dfc_virtual_picc_session_free(the_poller.card);

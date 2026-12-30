@@ -18,6 +18,7 @@ void dfc_scene_read_on_enter(void* context) {
         dfc_radio_leave(dfc);
         popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
         popup_set_text(popup, "Could not start\nreader", 64, 42, AlignCenter, AlignTop);
+        popup_set_icon(popup, 0, 0, NULL);
         view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
         return;
     }
@@ -47,10 +48,8 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneReadError);
             consumed = true;
         }
-    } else if(event.type == SceneManagerEventTypeBack) {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
-        consumed = true;
     }
+    // Back goes to the menu of the card, which is as it was.
 
     return consumed;
 }

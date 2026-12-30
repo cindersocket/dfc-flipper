@@ -92,11 +92,11 @@ void dfc_load_error_message(
 
 static const DfcCardBuild builds[] = {
     // Without what came after EV1
-    {"dfc_codec_desfire_ev1", "dfc_card_desfire_ev1", NULL},
+    {"dfc_codec_desfire_ev1", "dfc_card_desfire_ev1", "dfc_reader_ev1"},
     // EV2 and EV3 as access control uses them
     {"dfc_codec_desfire", "dfc_card_desfire", "dfc_reader"},
     // With a transaction MAC, secure dynamic messaging and all else the core has
-    {"dfc_codec_desfire_full", "dfc_card_desfire_full", NULL},
+    {"dfc_codec_desfire_full", "dfc_card_desfire_full", "dfc_reader_full"},
 };
 
 const DfcCardBuild* dfc_card_builds(uint8_t card_type, size_t* count) {

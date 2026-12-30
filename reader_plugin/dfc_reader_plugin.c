@@ -24,10 +24,17 @@
 #define READ_AND_WRITE_RIGHT 4
 _Static_assert(READ_CHUNK <= DFC_READER_MAX_RESPONSE, "the reader must hold a whole chunk");
 
+// The core's emulator reports here. The reader runs none of it.
+void dfc_port_notify(void* context, DfcEvent event) {
+    UNUSED(context);
+    UNUSED(event);
+}
+
 struct DfcRunningCard {
-    DfcCredential* credential;
+    DfcCredential* credential; // The app's, untouched until a read is complete
+    DfcCredential* work; // A copy that the read fills
     NfcPoller* poller;
-    bool changed;
+    bool done;
     DfcCardNotify notify;
     void* notify_context;
 };
@@ -203,29 +210,36 @@ static NfcCommand poller_callback(NfcGenericEvent event, void* context) {
     if(poller_event->type == Iso14443_4aPollerEventTypeError) {
         const Iso14443_4aError error = poller_event->data->error;
         FURI_LOG_W(TAG, "Iso14443_4aError %i", error);
-        return error == Iso14443_4aErrorProtocol ? NfcCommandStop : NfcCommandContinue;
+        if(error != Iso14443_4aErrorProtocol) return NfcCommandContinue;
+        // Not a card of this kind. Say so, or the user waits for nothing.
+        card->notify(card->notify_context, DfcCardEventReadFailed);
+        return NfcCommandStop;
     }
     if(poller_event->type != Iso14443_4aPollerEventTypeReady) return NfcCommandContinue;
 
     size_t uid_len = 0;
     const uint8_t* uid = iso14443_4a_get_uid(nfc_poller_get_data(card->poller), &uid_len);
-    card->changed = true;
-    if(uid && uid_len <= sizeof(card->credential->uid)) {
-        memcpy(card->credential->uid, uid, uid_len);
-        card->credential->uid_len = uid_len;
+    // Each try starts from the card as the app has it.
+    memcpy(card->work, card->credential, sizeof(*card->work));
+    if(uid && uid_len <= sizeof(card->work->uid)) {
+        memcpy(card->work->uid, uid, uid_len);
+        card->work->uid_len = uid_len;
     }
-    card->notify(
-        card->notify_context,
-        read_card(card->credential, event.instance) ? DfcCardEventReadDone :
-                                                      DfcCardEventReadFailed);
+    card->done = read_card(card->work, event.instance);
+    card->notify(card->notify_context, card->done ? DfcCardEventReadDone : DfcCardEventReadFailed);
     return NfcCommandStop;
 }
 
 static bool card_stop(DfcRunningCard* card) {
     nfc_poller_stop(card->poller);
     nfc_poller_free(card->poller);
-    const bool changed = card->changed;
-    if(changed) dfc_credential_mark_dirty(card->credential);
+    // A read that failed half way leaves the app's card as it was.
+    const bool changed = card->done;
+    if(changed) {
+        memcpy(card->credential, card->work, sizeof(*card->credential));
+        dfc_credential_mark_dirty(card->credential);
+    }
+    dfc_discard(card->work, sizeof(*card->work));
     dfc_discard(card, sizeof(*card));
     return changed;
 }
@@ -246,8 +260,10 @@ static DfcRunningCard* card_start(
     card->credential = model;
     card->notify = notify;
     card->notify_context = context;
-    card->poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_4a);
+    card->work = dfc_try_alloc(sizeof(*card->work));
+    if(card->work) card->poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_4a);
     if(!card->poller) {
+        dfc_discard(card->work, sizeof(*card->work));
         dfc_discard(card, sizeof(*card));
         return NULL;
     }

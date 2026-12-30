@@ -56,8 +56,11 @@ capability bytes are preserved for readers that remain at or negotiate down to
 106 kbit/s. CID is supported. EV2 and EV3 hardware command coverage is still
 being measured with physical readers.
 
-The reader currently authenticates with key 0 in the primary application and
-reads its configured files. Emulation uses only keys embedded in the selected
+**Read Card**, in the menu of an open card, fills that card from a real one: load
+or create a credential that names the application and holds its key, then hold the
+card to the Flipper. The reader authenticates with key 0 in the primary application
+and reads its data files; values and records stay as the credential has them. A read
+that fails leaves the open card as it was. Emulation uses only keys embedded in the selected
 credential. These limits are build capacities; the hardware cases in
 [tests.md](tests.md) still need physical verification.
 
@@ -139,7 +142,7 @@ open card. Everything that knows DESFire is in a plugin, packed into the app by
 | `dfc_codec_desfire_ev1`, `dfc_codec_desfire`, `dfc_codec_desfire_full` | `.dfcb` bytes to the card in memory and back | 13, 17, 20 KB |
 | `dfc_card_desfire_ev1`, `dfc_card_desfire`, `dfc_card_desfire_full` | Emulation: native, wrapped and ISO 7816 commands | 57, 72, 87 KB |
 | `dfc_text_import`, `dfc_text_export` | `.dfc` text to `.dfcb` bytes and back | 22, 18 KB |
-| `dfc_reader` | Reads a card with the keys of a loaded credential | 27 KB |
+| `dfc_reader_ev1`, `dfc_reader`, `dfc_reader_full` | Reads a card with the keys of a loaded credential | 23, 27, 27 KB |
 
 A codec is loaded while a file is opened or saved, and an engine only while the
 card is emulated. Between the two, the card is 8 to 9.4 KB of memory and no

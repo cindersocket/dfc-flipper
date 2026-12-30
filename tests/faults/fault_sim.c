@@ -42,6 +42,8 @@ static unsigned cards_loaded;
 static unsigned texts_loaded;
 static unsigned radios_held;
 static unsigned browsers_held;
+typedef struct NfcPoller NfcPoller;
+static NfcPoller* polling;
 static bool link_registered;
 
 // ------------------------------------------------------------------ verdicts ---
@@ -293,6 +295,7 @@ void plugin_manager_free(PluginManager* manager) {
                 cards_loaded--;
         }
         furi_check(!radio.callback || !"a plugin is unloaded while the radio runs");
+        furi_check(!polling || !"a plugin is unloaded while the reader runs");
         dlclose(manager->library);
         // Otherwise a stale pointer into it would go unnoticed.
         furi_check(!dlopen(manager->path, RTLD_NOW | RTLD_NOLOAD));
@@ -996,22 +999,31 @@ NfcError nfc_iso14443a_listener_set_col_res_data(
     UNUSED(sak);
     return NfcErrorNone;
 }
-// No scene reads a card, so these only have to exist for the reader to load.
+// The reader of a real card. The script's `present` holds a card to it that answers
+// nothing the reader can use, which is the failed read. reader_host.c reads a card.
+struct NfcPoller {
+    NfcGenericCallback callback;
+    void* context;
+};
+
 NfcPoller* nfc_poller_alloc(Nfc* nfc, NfcProtocol protocol) {
-    UNUSED(nfc);
     UNUSED(protocol);
-    abort();
+    furi_check(nfc);
+    return NEW(NfcPoller, "nfc_poller");
 }
 void nfc_poller_free(NfcPoller* poller) {
-    UNUSED(poller);
+    furi_check(polling != poller);
+    END(poller);
 }
 void nfc_poller_start(NfcPoller* poller, NfcGenericCallback callback, void* context) {
-    UNUSED(poller);
-    UNUSED(callback);
-    UNUSED(context);
+    furi_check(!polling);
+    poller->callback = callback;
+    poller->context = context;
+    polling = poller;
 }
 void nfc_poller_stop(NfcPoller* poller) {
-    UNUSED(poller);
+    furi_check(polling == poller);
+    polling = NULL;
 }
 const void* nfc_poller_get_data(const NfcPoller* poller) {
     UNUSED(poller);
@@ -1094,6 +1106,7 @@ void dolphin_deed(DolphinDeed deed) {
 const NotificationMessage message_blink_start_10 = {1}, message_blink_set_color_blue = {2},
                           message_do_not_reset = {3}, message_blink_stop = {4};
 const NotificationSequence sequence_success = {NULL};
+const NotificationSequence sequence_error = {NULL};
 void notification_message(NotificationApp* app, const NotificationSequence* sequence) {
     UNUSED(app);
     const NotificationMessage* first = (*sequence)[0];
@@ -1331,6 +1344,11 @@ static bool act(const char* verb, const char* rest) {
     } else if(strcmp(verb, "rf") == 0 || strcmp(verb, "wake") == 0) {
         if(!radio.callback) return false;
         reader_frame(rest, verb[0] == 'w');
+    } else if(strcmp(verb, "present") == 0) {
+        if(!polling) return false;
+        Iso14443_4aPollerEvent ready = {.type = Iso14443_4aPollerEventTypeReady};
+        const NfcGenericEvent event = {NfcProtocolIso14443_4a, polling, &ready};
+        polling->callback(event, polling->context);
     } else if(strcmp(verb, "fieldoff") == 0) {
         if(!radio.callback) return false;
         radio.callback((NfcEvent){.type = NfcEventTypeFieldOff}, radio.context);
@@ -1453,6 +1471,7 @@ int main(int argc, char** argv) {
             problem("record %s left open %d time(s)", records[i].name, records[i].open);
     if(files_held) problem("%d file(s) not freed", files_held);
     if(radio.callback) problem("the radio still runs");
+    if(polling) problem("the reader still runs");
     if(command.run) problem("the CLI command is still registered");
     if(raised_priority) problem("the timer thread keeps its raised priority");
     if(blinking) problem("the LED keeps blinking");

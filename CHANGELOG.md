@@ -21,7 +21,8 @@ Unreleased:
 - Write a file completely before it replaces the old one, and never replace another
   file than the one that was loaded.
 - Read a real card with the core's reader. 3K3DES keys and files longer than one
-  frame now work.
+  frame now work. **Read Card** in the menu of an open card fills that card from a
+  real one that its keys open. A read that fails leaves the card as it was.
 - Choose the credential type of a new card from the main menu, where **Load** opens a
   saved one. Both lead to the same menu, which can now save as well.
 - Limit saved card names to the credential model's 32-character capacity.
