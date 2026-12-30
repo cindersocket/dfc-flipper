@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = Path(os.environ.get("DFC_CORE_DIR", ROOT / "lib/core")).resolve()
+CORE = Path(os.environ.get("DFC_CORE_DIR", ROOT / "lib/dfc-core")).resolve()
 HARNESS = r"""
 #include <assert.h>
 #include <stdint.h>

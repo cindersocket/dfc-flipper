@@ -1,35 +1,7 @@
 #include "../dfc_i.h"
-#include "../dfc_credential_storage.h"
-#include "dfc_credential.h"
 #include <toolbox/path.h>
 #include <gui/icon.h>
 #include <string.h>
-
-static const char* dfc_scene_file_select_load_error_message(DfcCredentialLoadStatus status) {
-    switch(status) {
-    case DfcCredentialLoadStatusUnsupportedFormat:
-        // The file decoded, but names a card feature this build does not emulate.
-        return "Card uses a\nfeature off in\nthis build";
-    case DfcCredentialLoadStatusUnsupportedAts:
-        // The ATS (answer to RATS) cannot be transmitted by this engine.
-        return "Card ATS not\nsupported by\nthis radio";
-    case DfcCredentialLoadStatusUnsupportedAuthMode:
-        return "Card auth mode\nunsupported";
-    case DfcCredentialLoadStatusCodecUnavailable:
-        // The ~14 KB text decoder plugin would not load: not enough free memory.
-        // A .dfcb (binary) card needs no plugin, and a reboot defragments the heap.
-        return "Out of memory:\ntext decoder\nwon't load.\nReboot, or use\na .dfcb card";
-    case DfcCredentialLoadStatusOpenFailed:
-        return "Can not open\nthe file";
-    case DfcCredentialLoadStatusCapacity:
-        return "Not enough\nmemory to load\nthis card";
-    case DfcCredentialLoadStatusMalformedFile:
-        return "File could not\nbe decoded:\nnot a valid\ncredential";
-    case DfcCredentialLoadStatusOk:
-    default:
-        return "Can not read\nthe file";
-    }
-}
 
 // Per-item drawing: a binary (.dfcb) credential gets the chip icon, a text
 // (.dfc) one keeps the NFC icon, so the two are told apart at a glance. Without
@@ -53,7 +25,8 @@ static bool dfc_scene_file_select_item_callback(
     FuriString* item_name) {
     UNUSED(context);
     UNUSED(item_name);
-    const bool is_binary = furi_string_end_with(path, DFC_BINARY_EXTENSION);
+    const bool is_binary =
+        dfc_path_has_extension(furi_string_get_cstr(path), DFC_BINARY_EXTENSION);
     const Icon* glyph = is_binary ? &I_Binary_10px : &I_Nfc_10px;
     memcpy(*icon, icon_get_frame_data(glyph, 0), DFC_BROWSER_ICON_FRAME_SIZE);
     return true;
@@ -61,13 +34,10 @@ static bool dfc_scene_file_select_item_callback(
 
 static void dfc_scene_file_select_callback(void* context) {
     Dfc* dfc = context;
-    DfcCredential* dfc_credential = dfc->credential;
 
     // Either encoding may be selected: text is compiled on load, binary is fed
     // to the emulator as it stands.
-    if(!furi_string_end_with(dfc_credential_storage_load_path(), DFC_APP_EXTENSION) &&
-       !furi_string_end_with(dfc_credential_storage_load_path(), DFC_BINARY_EXTENSION)) {
-        dfc_credential_clear(dfc_credential);
+    if(!dfc_path_is_card(furi_string_get_cstr(dfc_credential_storage_load_path()))) {
         scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
         return;
     }
@@ -83,12 +53,12 @@ static void dfc_scene_file_select_callback(void* context) {
         dfc->credential_name, sizeof(dfc->credential_name), "%s", furi_string_get_cstr(filename));
     furi_string_free(filename);
 
-    DfcCredentialLoadStatus status = DfcCredentialLoadStatusOk;
-    if(dfc_credential_load_selected_file(dfc_credential, &status)) {
+    char message[64];
+    const char* path = furi_string_get_cstr(dfc_credential_storage_load_path());
+    if(dfc_load_card(dfc, path, message, sizeof(message))) {
         scene_manager_next_scene(dfc->scene_manager, DfcSceneSavedMenu);
     } else {
-        dfc_credential_storage_show_error(dfc_scene_file_select_load_error_message(status));
-        dfc_credential_clear(dfc_credential);
+        dfc_credential_storage_show_error(message);
         dfc->credential_name[0] = '\0';
         scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
     }

@@ -1,0 +1,243 @@
+/* Engine plugin for DESFire. The core answers ISO-DEP, native, wrapped and ISO 7816
+ * commands. This file adds the CRC, protocol parameter selection and the app's
+ * events. It has no part of the .dfcb codec: the card comes as the memory that the
+ * codec plugin filled. */
+#include "dfc_card_radio.h"
+#include "../dfc_card_status.h"
+#include "../dfc_memory.h"
+
+#include <flipper_application/flipper_application.h>
+#include <furi.h>
+#include <furi_hal.h>
+
+#include "dfc_emulator_i.h"
+#include "dfc_iso_dep.h"
+#if DFC_ENABLE_LOOPBACK
+#include "dfc_loopback_card.h"
+#endif
+#include "dfc_model.h"
+#include "dfc_port.h"
+#include "dfc_virtual_picc.h"
+
+struct DfcRunningCard {
+    DfcCredential* credential;
+    DfcVirtualPiccSession* session;
+    DfcRadio* radio;
+    DfcCardNotify notify;
+    void* notify_context;
+    DfcHardwareTiming timings[DfcTimingCount];
+    bool read_chain_active;
+    uint8_t reply[DFC_RADIO_FRAME_MAX];
+};
+
+// The engine reports events without a card. There is one at a time.
+static DfcRunningCard* running;
+
+void dfc_port_notify(void* context, DfcEvent event) {
+    UNUSED(context);
+    if(!running || !running->notify) return;
+    static const DfcCardEvent events[] = {
+        [DfcEventApplicationSelected] = DfcCardEventAppSelected,
+        [DfcEventAuthenticated] = DfcCardEventAuthenticated,
+        [DfcEventFileRequested] = DfcCardEventFileRequested,
+    };
+    running->notify(running->notify_context, events[event]);
+}
+
+static void send(DfcRadio* radio, uint8_t* frame, size_t length) {
+    const uint16_t crc = dfc_crc16_iso14443(frame, length);
+    frame[length++] = (uint8_t)crc;
+    frame[length++] = (uint8_t)(crc >> 8);
+    dfc_radio_send(radio, frame, length * 8);
+}
+
+static void timing_add(DfcHardwareTiming* timing, uint32_t cycles) {
+    timing->count++;
+    timing->total_cycles += cycles;
+    if(cycles > timing->max_cycles) timing->max_cycles = cycles;
+}
+
+// READ DATA and the additional frames after it, native or wrapped.
+static bool
+    is_read(DfcRunningCard* card, const uint8_t* frame, size_t length, DfcTimingKind* prepare) {
+    if(!dfc_iso_dep_is_i_block(frame[0])) return false;
+    size_t offset = frame[0] & DFC_ISO_DEP_CID ? 2 : 1;
+    if(length > offset && frame[offset] == DFC_ISO7816_CLA_WRAPPER) offset++;
+    if(length <= offset) return false;
+    if(frame[offset] == DFC_CMD_READ_DATA) {
+        *prepare = DfcTimingReadPrepare;
+    } else if(frame[offset] == DFC_CMD_ADDITIONAL_FRAME && card->read_chain_active) {
+        *prepare = DfcTimingContinuationPrepare;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void on_field_off(void* context) {
+    DfcRunningCard* card = context;
+    dfc_virtual_picc_field_off(card->session);
+    card->read_chain_active = false;
+    if(card->notify) card->notify(card->notify_context, DfcCardEventIdle);
+}
+
+static bool on_select(void* context, DfcRadioIdentity* identity) {
+    DfcRunningCard* card = context;
+    DfcVirtualPiccActivation activation;
+    if(dfc_virtual_picc_scan_iso14443a(card->session, &activation) != DfcVirtualPiccStatusOk)
+        return false;
+    memcpy(identity->uid, activation.uid, activation.uid_len);
+    identity->uid_length = (uint8_t)activation.uid_len;
+    memcpy(identity->atqa, activation.atqa, sizeof(identity->atqa));
+    identity->sak = activation.sak;
+    return true;
+}
+
+// The core answers this for an EV1, as captured. For the others the plugin does. The
+// radio stays at 106 kbit/s, so that is all a reader may choose.
+static bool is_usable_pps(const uint8_t* frame, size_t length) {
+    return (length == 2 && frame[1] == (DFC_ISO_DEP_PPS0 & 0x0F)) ||
+           (length == 3 && frame[1] == DFC_ISO_DEP_PPS0 && frame[2] == 0x00);
+}
+
+static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size_t bits) {
+    DfcRunningCard* card = context;
+    size_t length = bits / 8;
+    // A short frame is a wake-up. The card drops out, and the next one finds it.
+    if(bits == 7) return false;
+    // Damage goes unanswered, and the reader asks again.
+    if(bits % 8 || length < 3) return true;
+    length -= 2;
+    const uint16_t crc = dfc_crc16_iso14443(data, length);
+    if(data[length] != (uint8_t)crc || data[length + 1] != (uint8_t)(crc >> 8)) return true;
+
+    const bool was_active = card->session->iso_dep_selected;
+    if(was_active && dfc_iso_dep_is_pps(data[0]) &&
+       card->credential->card.generation != DfcGenerationEv1) {
+        if(is_usable_pps(data, length)) {
+            card->reply[0] = data[0];
+            send(radio, card->reply, 1);
+        }
+        return true;
+    }
+
+    DfcTimingKind kind = DfcTimingCount;
+    const bool timed = was_active && is_read(card, data, length, &kind);
+    const uint32_t started = DWT->CYCCNT;
+    size_t reply_length = 0;
+    const DfcVirtualPiccStatus status = dfc_virtual_picc_iso_dep_frame_exchange(
+        card->session, data, length, card->reply, sizeof(card->reply) - 2, &reply_length);
+    const uint32_t prepared = DWT->CYCCNT;
+    if(status == DfcVirtualPiccStatusOk && reply_length) send(radio, card->reply, reply_length);
+    if(timed) {
+        timing_add(&card->timings[kind], prepared - started);
+        timing_add(&card->timings[kind + 1], DWT->CYCCNT - prepared);
+        const DfcEmulator* emulator = card->session->emulator;
+        card->read_chain_active = emulator->pending_chain_offset < emulator->pending_chain_len;
+    }
+    // Before RATS nothing else keeps the card, and DESELECT lets go of it.
+    if(card->session->iso_dep_selected) return true;
+    if(was_active && dfc_iso_dep_is_deselect(data[0]) && card->notify)
+        card->notify(card->notify_context, DfcCardEventIdle);
+    return false;
+}
+
+static const DfcRadioCard radio_handlers = {
+    .field_off = on_field_off,
+    .select = on_select,
+    .receive = on_receive,
+};
+
+static bool card_stop(DfcRunningCard* card) {
+    if(card->radio) dfc_radio_stop(card->radio);
+    running = NULL;
+    // Rolls back a transaction that the reader left open.
+    if(card->session) dfc_virtual_picc_session_free(card->session);
+    const bool changed = card->credential->dirty;
+    dfc_discard(card, sizeof(*card));
+    return changed;
+}
+
+static DfcRunningCard* card_start(
+    void* model,
+    uint32_t layout,
+    Nfc* nfc,
+    DfcCardNotify notify,
+    void* context,
+    DfcCardStatus* status) {
+    *status = dfc_card_status_of(dfc_model_accept(model, layout));
+    if(*status != DfcCardOk) return NULL;
+    *status = DfcCardOutOfMemory;
+    DfcRunningCard* card = dfc_try_alloc(sizeof(DfcRunningCard));
+    if(!card) return NULL;
+    memset(card, 0, sizeof(*card));
+    card->credential = model;
+    card->notify = notify;
+    card->notify_context = context;
+    card->session = dfc_virtual_picc_session_alloc(card->credential);
+    if(card->session) {
+        running = card;
+        card->radio = dfc_radio_start(nfc, &radio_handlers, card);
+    }
+    if(!card->radio) {
+        card_stop(card);
+        return NULL;
+    }
+    *status = DfcCardOk;
+    return card;
+}
+
+static const DfcHardwareTiming* card_timings(const DfcRunningCard* card) {
+    return card->timings;
+}
+
+#if DFC_ENABLE_LOOPBACK
+// The session of the card that the development link drives. There is one at a time.
+static DfcVirtualPiccSession* attached;
+
+static void card_loopback_detach(void* handle) {
+    dfc_loopback_card_free(handle);
+    if(attached) dfc_virtual_picc_session_free(attached);
+    attached = NULL;
+}
+
+static void* card_loopback_attach(void* model, uint32_t layout, DfcCardStatus* status) {
+    *status = dfc_card_status_of(dfc_model_accept(model, layout));
+    if(*status != DfcCardOk) return NULL;
+    *status = DfcCardOutOfMemory;
+    attached = dfc_virtual_picc_session_alloc(model);
+    if(!attached) return NULL;
+    DfcLoopbackCard* handle = dfc_loopback_card_attach_desfire(attached);
+    if(handle)
+        *status = DfcCardOk;
+    else
+        card_loopback_detach(NULL);
+    return handle;
+}
+
+static void card_loopback_saved(void* handle) {
+    dfc_loopback_card_saved(handle);
+}
+#endif
+
+static const DfcCardEngine engine = {
+    .start = card_start,
+    .stop = card_stop,
+    .timings = card_timings,
+#if DFC_ENABLE_LOOPBACK
+    .loopback_ops = &dfc_loopback_card_ops,
+    .loopback_attach = card_loopback_attach,
+    .loopback_detach = card_loopback_detach,
+    .loopback_saved = card_loopback_saved,
+#endif
+};
+
+static const FlipperAppPluginDescriptor descriptor = {
+    .appid = DFC_CARD_PLUGIN_ID,
+    .ep_api_version = DFC_CARD_PLUGIN_API_VERSION,
+    .entry_point = &engine,
+};
+
+const FlipperAppPluginDescriptor* dfc_card_plugin_ep(void) {
+    return &descriptor;
+}

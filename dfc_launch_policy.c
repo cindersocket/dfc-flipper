@@ -1,22 +1,9 @@
 #include "dfc_launch_policy.h"
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <string.h>
+#include "dfc_paths.h"
 
-#define DFC_EMULATE_ARGUMENT         "--emulate "
-#define DFC_HARDWARE_TEST_ARGUMENT   "--hardware-test "
-#define DFC_APP_DATA_DIRECTORY       "/ext/apps_data/dfc/"
-#define DFC_HARDWARE_TEST_DIRECTORY  DFC_APP_DATA_DIRECTORY ".hardware-test/"
-#define DFC_TEXT_EXTENSION           ".dfc"
-#define DFC_BINARY_EXTENSION_LITERAL ".dfcb"
-
-static bool dfc_path_has_extension(const char* path, const char* extension) {
-    const size_t path_length = strlen(path);
-    const size_t extension_length = strlen(extension);
-    return path_length > extension_length &&
-           strcmp(path + path_length - extension_length, extension) == 0;
-}
+#define DFC_EMULATE_ARGUMENT       "--emulate "
+#define DFC_HARDWARE_TEST_ARGUMENT "--hardware-test "
 
 static bool dfc_path_has_parent_component(const char* path) {
     for(const char* segment = path; segment && *segment;) {
@@ -44,11 +31,9 @@ static const char* dfc_launch_path(
         return NULL;
     }
 
-    if(dfc_path_has_extension(path, DFC_BINARY_EXTENSION_LITERAL) ||
-       (allow_text && dfc_path_has_extension(path, DFC_TEXT_EXTENSION))) {
-        return path;
-    }
-    return NULL;
+    const bool usable = allow_text ? dfc_path_is_card(path) :
+                                     dfc_path_has_extension(path, DFC_BINARY_EXTENSION);
+    return usable ? path : NULL;
 }
 
 const char* dfc_launch_emulate_path(const char* args) {

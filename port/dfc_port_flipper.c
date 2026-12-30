@@ -1,15 +1,29 @@
 /* Flipper implementation of the engine's platform interface. */
 #include "dfc_port.h"
+#include "dfc_build_config.h"
+#if DFC_ENABLE_LOOPBACK
+#include "dfc_loopback_card.h"
+#endif
 
 #include <furi.h>
 #include <furi/core/memmgr.h>
 #include <furi_hal.h>
-#include <gui/view_dispatcher.h>
 #include <string.h>
+#include <tiny_crypto/config_aes.h>
+#include <tiny_crypto/config_des.h>
 
-#include "../dfc_i.h"
+// The library's default ciphers compute their S-boxes. On the WB55 a long enciphered read
+// then starts far later than a reader waits, so a build without the tables must not ship.
+#if TC_AES_SBOX_MODE != TC_AES_SBOX_MODE_FAST || TC_DES_SBOX_MODE != TC_DES_SBOX_MODE_FAST
+#error "Build dfc-flipper with the FAST AES and DES S-box modes"
+#endif
 
 bool dfc_random_fill(uint8_t* buf, size_t len) {
+#if DFC_ENABLE_LOOPBACK
+    // The development link can script a card's challenges.
+    bool ok;
+    if(dfc_loopback_random_take(buf, len, &ok)) return ok;
+#endif
     furi_hal_random_fill_buf(buf, len);
     return true;
 }
@@ -36,20 +50,4 @@ void dfc_platform_free(void* ptr) {
 void dfc_assert_fail(const char* file, int line) {
     FURI_LOG_E("DFC", "Core assertion failed at %s:%d", file, line);
     furi_crash("DFC core assertion failed");
-}
-
-void dfc_port_notify(void* context, DfcEvent event) {
-    Dfc* dfc = context;
-    if(!dfc) return;
-    switch(event) {
-    case DfcEventApplicationSelected:
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventAppSelected);
-        break;
-    case DfcEventAuthenticated:
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventAuthenticated);
-        break;
-    case DfcEventFileRequested:
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventFileRequested);
-        break;
-    }
 }

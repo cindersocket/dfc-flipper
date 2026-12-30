@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Run every card and text plugin on this computer, talking to them as a reader.
+
+A card runs with the codec and the engine of one build in one program.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+from app_build import HOST, ROOT, apps, build, codec_of
+from probe_dfcb import Session, exchange, framed
+
+
+BLANKS = ROOT / "files/blank"
+# The builds of the card code, the smallest first.
+BUILDS = ("desfire_ev1", "desfire", "desfire_full")
+# What decides how the memory of a card is laid out, apart from the features.
+LAYOUT = (
+    "DFC_BUILD_PROFILE",
+    "DFC_MAX_APPS",
+    "DFC_MAX_FILES",
+    "DFC_MAX_KEYS",
+    "DFC_FILE_POOL_SIZE",
+    "DFC_KEY_POOL_SIZE",
+    "DFC_MAX_FILE_DATA",
+)
+SOURCES = ROOT / "examples/blank_cards"
+WUPA = "7 52"
+
+
+class BuildTests(unittest.TestCase):
+    def test_every_app_uses_the_table_ciphers(self):
+        # The computed S-boxes, the library's default, are too slow to answer a long
+        # enciphered read in time.
+        for name, app in apps().items():
+            for cipher in ("AES", "DES"):
+                with self.subTest(app=name, cipher=cipher):
+                    mode = f"TC_{cipher}_SBOX_MODE"
+                    values = [value for key, value in app.cdefines if key == mode]
+                    self.assertEqual(values, [f"{mode}_FAST"])
+
+
+class PluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix="dfc-plugins-")
+        cls.work = Path(cls.temporary.name)
+        names = [name for name in apps() if name.startswith(("dfc_card_", "dfc_text_", "dfc_reader"))]
+
+        def make(name):
+            kind = name.split("_")[1]
+            build(name, [HOST / f"{kind}_host.c"], cls.work / name, codec=kind != "text")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(make, names))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def convert(self, direction, source, output):
+        return subprocess.run(
+            [self.work / f"dfc_text_{direction}", source, output], capture_output=True, text=True
+        )
+
+    def card(self, plugin, name):
+        self.changed = self.work / f"{plugin}-{name}-changed.dfcb"
+        return Session(self.work / f"dfc_card_{plugin}", BLANKS / f"blank-{name}.dfcb", self.changed)
+
+    def text(self):
+        output = self.changed.with_suffix(".dfc")
+        self.assertEqual(self.convert("export", self.changed, output).returncode, 0)
+        return output.read_text()
+
+    def test_blanks_are_the_sources_compiled(self):
+        self.assertEqual(
+            {path.stem for path in SOURCES.glob("*.dfc")}, {path.stem for path in BLANKS.iterdir()}
+        )
+        for binary in sorted(BLANKS.iterdir()):
+            with self.subTest(binary.stem):
+                output = self.work / "blank.dfcb"
+                result = self.convert("import", SOURCES / f"{binary.stem}.dfc", output)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_bytes(), binary.read_bytes())
+                again = self.work / "blank.dfc"
+                self.assertEqual(self.convert("export", binary, again).returncode, 0)
+                self.assertEqual(self.convert("import", again, output).returncode, 0)
+                self.assertEqual(output.read_bytes(), binary.read_bytes())
+
+    def test_text_errors_name_the_line(self):
+        broken = self.work / "broken.dfc"
+        text = (SOURCES / "blank-ev3-8k.dfc").read_text()
+        broken.write_text(text.replace("PICC Key Settings 1: 0F", "PICC Key Settings 1: 0G"))
+        result = self.convert("import", broken, self.work / "broken.dfcb")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("line 7:", result.stderr)
+
+    def test_unused_cards_do_not_change(self):
+        for plugin in BUILDS:
+            for path in sorted(BLANKS.iterdir()):
+                name = path.stem[len("blank-") :]
+                if plugin == "desfire_ev1" and not name.startswith("ev1"):
+                    continue
+                with self.subTest(plugin, name=name):
+                    session = self.card(plugin, name)
+                    session.send("off")
+                    self.assertIn("changed 0", session.close())
+                    self.assertEqual(self.changed.read_bytes(), path.read_bytes())
+
+    def test_the_small_build_leaves_later_cards_to_the_next(self):
+        for name in ("ev2-4k", "ev3-8k"):
+            with self.subTest(name):
+                session = self.card("desfire_ev1", name)
+                with self.assertRaises(RuntimeError) as refused:
+                    session.send("off")
+                # DfcCardUnsupported, which makes the app try the next build.
+                self.assertIn("status 2", str(refused.exception))
+
+    def test_a_card_with_every_feature_is_for_the_last_build(self):
+        card = ROOT / "tests/fixtures/every-feature.dfcb"
+        for plugin in BUILDS[:-1]:
+            with self.subTest(plugin):
+                with self.assertRaises(RuntimeError) as refused:
+                    Session(self.work / f"dfc_card_{plugin}", card).send("off")
+                self.assertIn("status 2", str(refused.exception))
+        changed = self.work / "every-feature-changed.dfcb"
+        session = Session(self.work / f"dfc_card_{BUILDS[-1]}", card, changed)
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(exchange(session, b"\x60", 0)[0], 0xAF)
+        self.assertIn("changed 0", session.close())
+        self.assertEqual(changed.read_bytes(), card.read_bytes())
+
+    def test_the_app_names_the_builds_of_the_manifest(self):
+        catalog = (ROOT / "dfc_card_catalog.c").read_text()
+        named = re.findall(r'\{"(dfc_codec_\w+)", "(dfc_card_\w+)", (?:"(\w+)"|NULL)\}', catalog)
+        self.assertEqual([engine[len("dfc_card_") :] for _, engine, _ in named], list(BUILDS))
+        for codec, engine, reader in named:
+            self.assertEqual(codec, codec_of(engine))
+            for name in filter(None, (codec, engine, reader)):
+                self.assertIn(name, apps())
+        # The capacities lay out the memory that the plugins of a build share.
+        for codec, engine, reader in named:
+            sized = [
+                {key: value for key, value in apps()[name].cdefines if key in LAYOUT}
+                for name in filter(None, (codec, engine, reader))
+            ]
+            self.assertTrue(all(one == sized[0] for one in sized), engine)
+
+    def test_every_build_answers_as_the_card(self):
+        for plugin in BUILDS:
+            with self.subTest(plugin):
+                self.check_desfire(plugin)
+
+    def check_desfire(self, plugin):
+        session = self.card(plugin, "ev1-2k")
+        self.assertEqual(session.send(framed([0xE0, 0x80])), framed(bytes.fromhex("0565810280")).upper())
+        # Only the rate the radio runs at may be chosen.
+        self.assertEqual(session.send(framed([0xD0, 0x11, 0x00])), framed([0xD0]).upper())
+        self.assertEqual(session.send(framed([0xD0, 0x11, 0x05])), "-")
+        self.assertEqual(exchange(session, b"\x60", 0)[0], 0xAF)
+        self.assertEqual(session.send("off"), "- sleep")
+
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(exchange(session, bytes.fromhex("9060000000"), 0)[-2:].hex(), "91af")
+        # Damage goes unanswered and does not end the session.
+        self.assertEqual(session.send("0360000000"), "-")
+        self.assertEqual(session.send(framed([0xC2])), framed([0xC2]).upper() + " sleep")
+        self.assertEqual(session.send(WUPA), "- sleep")
+
+        session.send(framed([0xE0, 0x80]))
+        select = bytes.fromhex("00a4040007d276000085010000")
+        self.assertEqual(exchange(session, select, 0)[-2:].hex(), "9000")
+        events = session.close()
+        self.assertIn("event 0", events)
+        self.assertIn("changed 0", events)
+
+    def test_reader_reads_what_its_key_opens(self):
+        content = bytes(i * 7 & 0xFF for i in range(700))
+        for name, key_settings in (("DES", 0x01), ("3K3DES", 0x41), ("AES", 0x81)):
+            for mode in (0, 1, 3):
+                with self.subTest(name, mode=mode):
+                    self.check_reader(content, key_settings, mode)
+
+    def check_reader(self, content, key_settings, mode):
+        session = self.card("desfire", "ev3-8k")
+        session.send(framed([0xE0, 0x80]))
+        sequence = 0
+
+        def send(data):
+            nonlocal sequence
+            reply = exchange(session, bytes(data), sequence)
+            self.assertEqual(reply[:1], b"\0", bytes(data).hex())
+            sequence ^= 1
+
+        send([0xCA, 1, 2, 3, 0x0F, key_settings])
+        send([0x5A, 1, 2, 3])
+        send([0xCD, 5, mode, 0xEE, 0xEE, *len(content).to_bytes(3, "little")])
+        for at in range(0, len(content), 40):
+            piece = content[at : at + 40]
+            send([0x3D, 5, *at.to_bytes(3, "little"), *len(piece).to_bytes(3, "little"), *piece])
+        session.close()
+
+        # Only the first key may read the card. The credential does not know the data.
+        text, count = re.subn(r"(Access Rights:) EE EE", r"\1 00 00", self.text())
+        self.assertEqual(count, 1)
+        empty, count = re.subn(
+            r"(File 00 Data:)[ 0-9A-F]+", r"\1" + " 00" * len(content), text
+        )
+        self.assertEqual(count, 1)
+        files = {}
+        for label, version in (("card", text), ("credential", empty)):
+            source = self.work / f"{label}.dfc"
+            source.write_text(version)
+            files[label] = source.with_suffix(".dfcb")
+            self.assertEqual(self.convert("import", source, files[label]).returncode, 0)
+        result = self.work / "read.dfcb"
+        done = subprocess.run(
+            [self.work / "dfc_reader", files["card"], files["credential"], result],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(result.read_bytes(), files["card"].read_bytes())
+
+        # Another key does not open it.
+        wrong = re.sub(r"(Application 00 Key 00:) 00", r"\1 12", empty)
+        self.assertNotEqual(wrong, empty)
+        source.write_text(wrong)
+        self.assertEqual(self.convert("import", source, files["credential"]).returncode, 0)
+        done = subprocess.run([self.work / "dfc_reader", files["card"], files["credential"], result])
+        self.assertEqual(done.returncode, 1)
+
+    def test_desfire_changes_are_saved(self):
+        for plugin in BUILDS:
+            with self.subTest(plugin):
+                session = self.card(plugin, "ev1-2k")
+                session.send(framed([0xE0, 0x80]))
+                self.assertEqual(exchange(session, bytes.fromhex("ca0102030f01"), 0), b"\0")
+                self.assertIn("changed 1", session.close())
+                self.assertIn("Application Count: 1", self.text())
+
+
+CATALOG = r"""
+#include <furi.h>
+#include "dfc_card_catalog.h"
+
+static DfcLoadStatus load(const char* text, DfcFileInfo* info) {
+    return dfc_load_status_of_probe(
+        dfc_file_probe((const uint8_t*)text, strlen(text), info), info);
+}
+
+int main(int argc, char** argv) {
+    DfcFileInfo info;
+    char text[64];
+#define HEAD "Filetype: DFC Credential\n"
+    assert(load(HEAD "Version: 8\nCard Type: MIFARE Classic 1K\n", &info) == DfcLoadNotDesfire);
+    dfc_load_error_message(DfcLoadNotDesfire, &info, text, sizeof(text));
+    assert(strstr(text, "MIFARE Classic 1K") && strstr(text, "DESFire only"));
+    assert(load(HEAD "Version: 4\nCard Generation: EV2\n", &info) == DfcLoadOk);
+
+    assert(load(HEAD "Version: 9\nCard Generation: EV3\n", &info) == DfcLoadNewerVersion);
+    dfc_load_error_message(DfcLoadNewerVersion, &info, text, sizeof(text));
+    assert(strstr(text, "version 9"));
+    // Version 8 with card type 41.
+    uint8_t unknown[] = {0x60, 0x0A, 0x80, 0x01, 0x08, 0xA1, 0x05, 0x80, 0x01, 0x41, 0x82, 0};
+    assert(
+        dfc_load_status_of_probe(dfc_file_probe(unknown, sizeof(unknown), &info), &info) ==
+        DfcLoadUnknownCard);
+    dfc_load_error_message(DfcLoadUnknownCard, &info, text, sizeof(text));
+    assert(strstr(text, "type 41"));
+    unknown[9] = DfcCardGen4;
+    assert(
+        dfc_load_status_of_probe(dfc_file_probe(unknown, sizeof(unknown), &info), &info) ==
+        DfcLoadNotDesfire);
+    assert(load("Filetype: Flipper NFC device\n", &info) == DfcLoadMalformed);
+
+    // Every message must fit the buffer the app gives it.
+    info = (DfcFileInfo){.version = 255, .card_type = DfcCardUltralightAes};
+    for(int status = DfcLoadOpenFailed; status <= DfcLoadPluginMissing; status++) {
+        dfc_load_error_message((DfcLoadStatus)status, &info, text, sizeof(text));
+        assert(strlen(text) > 0 && strlen(text) < sizeof(text) - 1);
+    }
+    // Prints what must exist.
+    for(size_t i = 0; i < dfc_blank_card_count; i++)
+        printf("%s\n", dfc_blank_cards[i].file);
+    return 0;
+}
+"""
+
+
+class CatalogTests(unittest.TestCase):
+    def test_every_blank_is_offered_and_every_error_has_its_words(self):
+        with tempfile.TemporaryDirectory(prefix="dfc-catalog-") as temporary:
+            source = Path(temporary) / "catalog.c"
+            source.write_text(CATALOG)
+            executable = Path(temporary) / "catalog"
+            build("dfc", [source, ROOT / "dfc_card_catalog.c"], executable, plugin=False)
+            names = subprocess.run(
+                [executable], check=True, capture_output=True, text=True
+            ).stdout.split("\n")[:-1]
+        self.assertEqual(set(names), {f"blank/{path.name}" for path in BLANKS.iterdir()})
+
+
+class AppTests(unittest.TestCase):
+    """Parts of the app itself, each with a host program that stands in for the rest."""
+
+    def run_host(self, main, sources, folders=()):
+        with tempfile.TemporaryDirectory(prefix="dfc-app-") as temporary:
+            work = Path(temporary)
+            for folder in folders:
+                (work / folder).mkdir(parents=True)
+            sources = [HOST / main, HOST / "furi_string.c", *(ROOT / name for name in sources)]
+            build("dfc", sources, work / "host", plugin=False)
+            subprocess.run([work / "host"], check=True, cwd=work)
+
+    def test_reading_and_saving_files(self):
+        sources = ["dfc_credential_storage.c", "dfc_card_catalog.c"]
+        self.run_host("storage_host.c", sources, ["data/folder"])
+
+    def test_menus(self):
+        scenes = [f"scenes/dfc_scene_{name}.c" for name in ("main_menu", "blank_card", "saved_menu")]
+        self.run_host("menu_host.c", ["dfc_card_catalog.c", *scenes])
+
+
+if __name__ == "__main__":
+    unittest.main()

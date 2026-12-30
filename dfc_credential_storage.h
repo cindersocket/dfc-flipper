@@ -1,8 +1,8 @@
-/* Credential persistence for the Flipper application.
+/* Credential files.
  *
- * The engine holds no filesystem. Call dfc_credential_storage_init once at
- * startup and dfc_credential_storage_deinit at shutdown; the save, load, and
- * delete entry points use the handles those open.
+ * Call dfc_credential_storage_init once at startup and
+ * dfc_credential_storage_deinit at shutdown; everything else uses the handles
+ * those open. Cards pass through here as the octets of a .dfcb file.
  */
 #pragma once
 
@@ -10,25 +10,10 @@
 
 #include <furi.h>
 
-#include "dfc_credential.h"
+#include "dfc_card_catalog.h"
+#include "dfc_paths.h"
 
-// Why a load failed, in the terms the user interface reports.
-typedef enum {
-    DfcCredentialLoadStatusOk,
-    DfcCredentialLoadStatusOpenFailed,
-    DfcCredentialLoadStatusUnsupportedFormat,
-    DfcCredentialLoadStatusMalformedFile,
-    DfcCredentialLoadStatusUnsupportedAuthMode,
-    DfcCredentialLoadStatusCodecUnavailable,
-    // Well formed, but the stored ATS names an answer to RATS this engine cannot
-    // transmit (a frame wait time it cannot meet, NAD handling it lacks, or a
-    // length octet that does not match the ATS). Distinct from the generic
-    // unsupported-format so the user is told the ATS is the reason.
-    DfcCredentialLoadStatusUnsupportedAts,
-    // Well formed and understood, but larger than this build can hold. Distinct
-    // from malformed so a valid credential is never reported as a broken file.
-    DfcCredentialLoadStatusCapacity,
-} DfcCredentialLoadStatus;
+#define DFC_FILE_NAME_MAX_LENGTH 32
 
 // The path the loaded credential came from, empty when none was loaded. Owned
 // by the storage module; the caller reads it and does not free it.
@@ -40,14 +25,26 @@ void dfc_credential_storage_show_error(const char* message);
 void dfc_credential_storage_init(void);
 void dfc_credential_storage_deinit(void);
 
-bool dfc_credential_save(DfcCredential* credential, const char* dev_name);
-bool dfc_credential_save_loaded(DfcCredential* credential);
-// True when the last successful save fell back to the binary (.dfcb) encoding
-// because the text form did not fit; the UI uses it to explain the file format.
-bool dfc_credential_storage_last_save_was_binary(void);
-bool dfc_credential_load_selected_file(DfcCredential* credential, DfcCredentialLoadStatus* status);
-bool dfc_credential_load_path(
-    DfcCredential* credential,
+// Reads either kind of file and says what it holds. The caller frees `*data` with
+// dfc_discard. `info` holds what was found out, even on failure.
+DfcLoadStatus dfc_credential_storage_read(
     const char* path,
-    DfcCredentialLoadStatus* status);
+    uint8_t** data,
+    size_t* length,
+    DfcFileInfo* info);
+
+// Writes a card as text, or as .dfcb when that fails, and makes that file the
+// loaded one. No other file than the loaded one is ever replaced. Shows its own errors. The first gives the card a new name, the
+// second updates the loaded file.
+bool dfc_credential_storage_save_as(const char* name, uint8_t* data, size_t length);
+bool dfc_credential_storage_save_loaded(uint8_t* data, size_t length);
+// True when the last successful save had to use .dfcb. The UI says so.
+bool dfc_credential_storage_last_save_was_binary(void);
+
+#if DFC_ENABLE_LOOPBACK
+// Writes text or .dfcb as the extension of `path` says, replacing what is there.
+// The development link asks its user before that.
+bool dfc_credential_storage_export(const char* path, uint8_t* data, size_t length);
+#endif
+
 bool dfc_credential_delete(const char* name, bool use_load_path);

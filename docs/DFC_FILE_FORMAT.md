@@ -2,9 +2,11 @@
 
 This document describes the on-disk format of a **DFC credential** — the file the
 DFC reader/emulator (CinderSocket `dfc-flipper`) saves and loads to represent one
-MIFARE DESFire card (EV1 / EV2 / EV3). It is the authoritative, human-facing
-description of what the text parser (`lib/core/src/dfc_text.c`) and the binary
-codec (`lib/core/src/dfc_der.c`) accept.
+MIFARE DESFire card (EV1 / EV2 / EV3). The format can
+hold other MIFARE cards too, which this app does not open; dfc-core's
+`docs/credential-format-v8.md` describes those. This is the authoritative, human-facing
+description of what the text parser (`lib/dfc-core/src/dfc_text.c`) and the binary
+codec (`lib/dfc-core/src/dfc_der.c`) accept.
 
 > Audience: developers and power users creating or inspecting `.dfc` / `.dfcb`
 > files by hand or with tooling. Field names and rules below are taken directly
@@ -46,8 +48,8 @@ whose first byte is `0x60` is treated as binary, anything else as text.
   on Windows — save as `LF`).
 - `Filetype` and `Version` **must be the first two lines, in that order.**
 
-The current format version is **6**. Older versions (e.g. 4) are still accepted;
-some fields below are gated on `Version >= 6` and are noted as such.
+The current format version is **8**, and the app always saves that one. Versions 4
+to 7 are still accepted; some fields below are gated on `Version >= 6` and are noted as such.
 
 ---
 

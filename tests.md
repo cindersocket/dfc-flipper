@@ -24,6 +24,50 @@ Prerequisites are uFBT, cryptography, an SD card, and a reader whose
 PC/SC name contains `ACR1552`. Use `--reader` and `--port` to override device
 selection. `--skip-deploy` reuses an already installed FAP.
 
+# Loopback tests without a reader
+
+`tests/loopback_test.py` runs the app's link and the card plugins on the computer. On a
+Flipper, with no reader, build the link in and drive it over USB (needs `pyserial` and
+`cryptography`, and no other program on the port):
+
+```sh
+DFC_LOOPBACK=1 ufbt
+python3 tests/hardware/loopback.py
+```
+
+The script installs the FAP, switches through every blank card three times, printing free
+heap and the largest block, logs in to an EV3 card and reads 1024 enciphered octets with
+the time of each exchange, saves and reopens the card, and closes the app in the middle of
+an upload. It writes only below `/ext/apps_data/dfc/.hardware-test/` and removes it. A
+card type that does not open is listed at the end and fails the run.
+
+# Failures and forced exits
+
+`tests/fault_test.py` runs the whole app on this computer with AddressSanitizer and
+UndefinedBehaviorSanitizer. `tests/faults/fault_sim.c` stands in for the firmware: the
+app's own `dfc_app` and scenes, and each plugin as a library that is unloaded for real,
+so a pointer kept into one faults. A script plays the user, the reader and the CLI.
+
+```sh
+python3 tests/fault_test.py
+DFC_FAULT_VERBOSE=1 python3 tests/fault_test.py   # also list the allocations below
+```
+
+It makes each thing that can fail (the free-memory check, a plugin load, a file
+operation) fail, once and then from that point on, closes the app after every step as
+`loader close` does, lets a random user press anything, and runs `clang --analyze`. A
+run fails on a fault, a leak, a record or file left open, the radio or CLI command left
+behind, or a failure that changes the outcome without telling anyone. It also fails when
+two plugins are loaded where one should be, when a file is read or written while the
+radio's worker is held, and when a card is given to another build than the smallest
+that takes it. It takes about half
+a minute.
+
+It does not model the stack, the radio's timing, the firmware's own GUI threads, or a
+plain `malloc` or firmware object allocation running out of memory: the firmware stops
+the device then. `DFC_FAULT_VERBOSE=1` lists those reached while a card is open. The
+loopback link is included only when `lib/dfc-core` has its line half.
+
 # Manual hardware test matrix
 
 ## Memory limit run
@@ -78,7 +122,7 @@ file `0F`, and read its file settings. Unauthenticated ReadData returned `91AE`
 because this file requires authentication.
 
 Protocol framing, crypto, and credential-file parsing are covered by the
-automated unit test suite (see the core test command in README). The scenarios
+engine's own test suites and the app's host tests (see README). The scenarios
 below require a physical DESFire-compatible card and Flipper hardware, so
 they're tracked manually here instead.
 

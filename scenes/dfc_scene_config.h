@@ -1,4 +1,5 @@
 ADD_SCENE(dfc, main_menu, MainMenu)
+ADD_SCENE(dfc, blank_card, BlankCard)
 ADD_SCENE(dfc, emulate, Emulate)
 ADD_SCENE(dfc, read, Read)
 ADD_SCENE(dfc, file_select, FileSelect)

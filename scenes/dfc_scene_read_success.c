@@ -14,33 +14,9 @@ void dfc_scene_read_success_widget_callback(GuiButtonType result, InputType type
 
 void dfc_scene_read_success_on_enter(void* context) {
     Dfc* dfc = context;
-    DfcCredential* credential = dfc->credential;
-    const DfcApplication* app = dfc_credential_get_primary_application_const(credential);
     Widget* widget = dfc->widget;
 
     dolphin_deed(DolphinDeedNfcReadSuccess);
-
-    FuriString* primary_str = furi_string_alloc_set("Card Read");
-    FuriString* uid_str = furi_string_alloc();
-    FuriString* details_str = furi_string_alloc();
-
-    furi_string_cat_printf(uid_str, "UID: ");
-    for(size_t i = 0; i < credential->uid_len; i++) {
-        furi_string_cat_printf(uid_str, "%02X", credential->uid[i]);
-    }
-
-    if(app) {
-        furi_string_cat_printf(
-            details_str,
-            "AID %02X%02X%02X, %zu file(s)",
-            app->aid[0],
-            app->aid[1],
-            app->aid[2],
-            credential->num_files);
-    } else {
-        furi_string_cat_printf(
-            details_str, "%zu app(s), %zu file(s)", credential->num_apps, credential->num_files);
-    }
 
     widget_add_button_element(
         widget, GuiButtonTypeLeft, "Save", dfc_scene_read_success_widget_callback, dfc);
@@ -48,18 +24,14 @@ void dfc_scene_read_success_on_enter(void* context) {
     widget_add_button_element(
         widget, GuiButtonTypeRight, "Emulate", dfc_scene_read_success_widget_callback, dfc);
 
+    const DfcCardDescription* card = &dfc->card.description;
+    widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Card Read");
+    widget_add_string_element(widget, 64, 20, AlignCenter, AlignCenter, FontSecondary, card->uid);
     widget_add_string_element(
-        widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, furi_string_get_cstr(primary_str));
-
+        widget, 64, 30, AlignCenter, AlignCenter, FontSecondary, card->summary[0]);
     widget_add_string_element(
-        widget, 64, 20, AlignCenter, AlignCenter, FontSecondary, furi_string_get_cstr(uid_str));
+        widget, 64, 40, AlignCenter, AlignCenter, FontSecondary, card->summary[1]);
 
-    widget_add_string_element(
-        widget, 64, 30, AlignCenter, AlignCenter, FontSecondary, furi_string_get_cstr(details_str));
-
-    furi_string_free(primary_str);
-    furi_string_free(uid_str);
-    furi_string_free(details_str);
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
 }
 

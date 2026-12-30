@@ -1,5 +1,4 @@
 #include "../dfc_i.h"
-#include "../dfc_credential_storage.h"
 #include <lib/toolbox/name_generator.h>
 #include <gui/modules/validators.h>
 #include <toolbox/path.h>
@@ -36,11 +35,8 @@ void dfc_scene_save_name_on_enter(void* context) {
     FuriString* folder_path;
     folder_path = furi_string_alloc_set(STORAGE_APP_DATA_PATH_PREFIX);
 
-    if(furi_string_end_with(dfc_credential_storage_load_path(), DFC_APP_EXTENSION) ||
-       furi_string_end_with(dfc_credential_storage_load_path(), DFC_BINARY_EXTENSION)) {
-        path_extract_dirname(
-            furi_string_get_cstr(dfc_credential_storage_load_path()), folder_path);
-    }
+    const char* loaded = furi_string_get_cstr(dfc_credential_storage_load_path());
+    if(dfc_path_is_card(loaded)) path_extract_dirname(loaded, folder_path);
 
     ValidatorIsFile* validator_is_file = validator_is_file_alloc_init(
         furi_string_get_cstr(folder_path), DFC_APP_EXTENSION, dfc->credential_name);
@@ -58,12 +54,11 @@ bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventTextInputDone) {
             strlcpy(dfc->credential_name, dfc->text_store, sizeof(dfc->credential_name));
-            if(dfc_credential_save(dfc->credential, dfc->text_store)) {
+            if(dfc_save_card(dfc, dfc->text_store)) {
                 scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveSuccess);
                 consumed = true;
             } else {
-                consumed = scene_manager_search_and_switch_to_previous_scene(
-                    dfc->scene_manager, DfcSceneMainMenu);
+                consumed = scene_manager_previous_scene(dfc->scene_manager);
             }
         }
     }

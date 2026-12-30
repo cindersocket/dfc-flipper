@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from probe_dfcb import ROOT, build_tool, flipper_defines
+from app_build import ROOT, build, flipper_defines
 
 
 class ProfileCapacityTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class ProfileCapacityTests(unittest.TestCase):
             temporary = Path(tmp)
             builder = temporary / "make_stress_dfcb"
             credential = temporary / "multi-app.dfcb"
-            build_tool(ROOT / "tests/make_stress_dfcb.c", builder)
+            build("dfc_codec_desfire", [ROOT / "tests/make_stress_dfcb.c"], builder, plugin=False)
 
             generated = subprocess.run(
                 [str(builder), str(credential), "16", "3740", "3", "28"],

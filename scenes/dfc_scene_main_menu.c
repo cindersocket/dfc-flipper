@@ -3,8 +3,8 @@
 #define TAG "SceneMainMenu"
 
 enum SubmenuIndex {
-    SubmenuIndexSaved,
-    SubmenuIndexBlankCard,
+    SubmenuIndexCredentialType,
+    SubmenuIndexLoad,
     SubmenuIndexAbout,
 };
 
@@ -19,9 +19,12 @@ void dfc_scene_main_menu_on_enter(void* context) {
     submenu_reset(submenu);
 
     submenu_add_item(
-        submenu, "Saved", SubmenuIndexSaved, dfc_scene_main_menu_submenu_callback, dfc);
-    submenu_add_item(
-        submenu, "Blank Card", SubmenuIndexBlankCard, dfc_scene_main_menu_submenu_callback, dfc);
+        submenu,
+        "Credential Type",
+        SubmenuIndexCredentialType,
+        dfc_scene_main_menu_submenu_callback,
+        dfc);
+    submenu_add_item(submenu, "Load", SubmenuIndexLoad, dfc_scene_main_menu_submenu_callback, dfc);
     submenu_add_item(
         submenu, "About", SubmenuIndexAbout, dfc_scene_main_menu_submenu_callback, dfc);
 
@@ -36,17 +39,14 @@ bool dfc_scene_main_menu_on_event(void* context, SceneManagerEvent event) {
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexSaved) {
-            scene_manager_set_scene_state(dfc->scene_manager, DfcSceneMainMenu, SubmenuIndexSaved);
+        if(event.event == SubmenuIndexLoad) {
+            scene_manager_set_scene_state(dfc->scene_manager, DfcSceneMainMenu, SubmenuIndexLoad);
             scene_manager_next_scene(dfc->scene_manager, DfcSceneFileSelect);
             consumed = true;
-        } else if(event.event == SubmenuIndexBlankCard) {
+        } else if(event.event == SubmenuIndexCredentialType) {
             scene_manager_set_scene_state(
-                dfc->scene_manager, DfcSceneMainMenu, SubmenuIndexBlankCard);
-            dfc->credential_name[0] = '\0';
-            dfc_credential_init_blank(dfc->credential);
-            dfc->emulate_from_blank = true;
-            scene_manager_next_scene(dfc->scene_manager, DfcSceneEmulate);
+                dfc->scene_manager, DfcSceneMainMenu, SubmenuIndexCredentialType);
+            scene_manager_next_scene(dfc->scene_manager, DfcSceneBlankCard);
             consumed = true;
         } else if(event.event == SubmenuIndexAbout) {
             scene_manager_set_scene_state(dfc->scene_manager, DfcSceneMainMenu, SubmenuIndexAbout);

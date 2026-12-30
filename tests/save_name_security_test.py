@@ -27,24 +27,20 @@ class SaveNameSecurityTests(unittest.TestCase):
         self.assertNotIn("strlen(dfc->text_store) + 1", source)
 
     def test_reader_allocation_failures_stop_cleanly(self):
-        source = (ROOT / "dfc_reader.c").read_text()
-        self.assertIn("if(!reader) return NULL;", source)
-        self.assertIn("if(!reader->secure_messaging)", source)
-        self.assertIn("if(!reader->tx_buffer || !reader->rx_buffer)", source)
-
-    def test_radio_send_checks_capacity_and_allocation(self):
-        source = (ROOT / "dfc_emulator_listener.c").read_text()
-        self.assertIn("length > DFC_BYTEBUF_MAX", source)
-        self.assertIn("if(!radio_buffer)", source)
+        source = (ROOT / "reader_plugin/dfc_reader_plugin.c").read_text()
+        self.assertIn("if(!reader) return false;", source)
 
     def test_keys_are_cleared_before_free(self):
-        reader = (ROOT / "dfc_reader.c").read_text()
-        app = (ROOT / "dfc.c").read_text()
-        self.assertIn(
-            "memset(reader->secure_messaging, 0, sizeof(*reader->secure_messaging));",
-            reader,
-        )
-        self.assertIn("memset(dfc->credential, 0, sizeof(*dfc->credential));", app)
+        reader = (ROOT / "reader_plugin/dfc_reader_plugin.c").read_text()
+        memory = (ROOT / "dfc_memory.h").read_text()
+        host = (ROOT / "dfc_card_host.c").read_text()
+        self.assertIn("dfc_discard(reader, sizeof(*reader));", reader)
+        self.assertRegex(memory, r"(?s)memset\(data, 0, size\);.*asm.*free\(data\);")
+        # The octets of the file as soon as the card is made of them, and the card.
+        self.assertIn("dfc_discard(data, length);", host)
+        self.assertIn("dfc_discard(host->card, host->size);", host)
+        engine = (ROOT / "card_plugin/dfc_card_desfire.c").read_text()
+        self.assertIn("dfc_discard(card, sizeof(*card));", engine)
 
 
 if __name__ == "__main__":

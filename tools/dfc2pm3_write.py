@@ -18,7 +18,7 @@ Usage:
     python dfc2pm3_write.py <input.dfc> [output.cmd]
 
 Verified against the local Proxmark3 source (client/src/cmdhfmfdes.c) and the
-dfc-core codec (lib/core/src/dfc_text.c, dfc_emulator_access.c):
+dfc-core codec (lib/dfc-core/src/dfc_text.c, dfc_emulator_access.c):
   - access_rights nibbles: Read=bits12, Write=bits8, ReadWrite=bits4, Change=bits0
     -> the two .dfc bytes concatenate directly into `--rawrights` (no swap).
   - ks2 crypto bits [7:6]: 00=DES/2TDEA, 01=3TDEA(3K3DES), 10=AES.
@@ -32,7 +32,8 @@ ASSUMPTIONS (flagged inline, adjust on first hardware run):
     data is written authenticating with the key that holds Write (else ReadWrite).
 """
 import sys
-import re
+
+from dfc_text_fields import hexclean as hx, key_type, parse_dfc
 
 # --- blank-card factory defaults -------------------------------------------
 PICC_DEFAULT_ALGO = "des"
@@ -46,38 +47,8 @@ COMM_AMODE = {0x00: "plain", 0x01: "mac", 0x02: "mac", 0x03: "encrypt"}
 DSTALGO = {"des": "DES", "2tdea": "2TDEA", "3tdea": "3TDEA", "aes": "AES"}
 
 
-def parse_dfc(text):
-    d = {}
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or ":" not in s:
-            continue
-        k, v = s.split(":", 1)
-        d[k.strip()] = v.strip()
-    return d
-
-
-def hx(v):
-    return re.sub(r"[^0-9A-Fa-f]", "", v or "").upper()
-
-
 def is_zero(key_hex):
     return len(key_hex) > 0 and set(key_hex) <= {"0"}
-
-
-def algo_from_ks2(ks2, key_hex):
-    crypto = (ks2 >> 6) & 0x03
-    if crypto == 0x02:
-        return "aes"
-    if crypto == 0x01:
-        return "3tdea"
-    # crypto 00: DES or 2K3DES -- disambiguate by key length
-    n = len(key_hex) // 2
-    if n == 24:
-        return "3tdea"
-    if n == 16:
-        return "2tdea"
-    return "des"
 
 
 def access_nibbles(ar_hex):
@@ -131,7 +102,7 @@ def emit(d):
         ks2 = int(ks2h, 16)
         numkeys = int(d.get(p + "Key Count", "1"))
         first_key = hx(d.get(p + "Key 00", ""))
-        algo = algo_from_ks2(ks2, first_key)
+        algo = key_type(ks2, first_key)
         apps.append((ai, p, aid, ks2, numkeys, algo))
 
         line = (f"hf mfdes createapp -n 0 -t {PICC_DEFAULT_ALGO} -k {PICC_DEFAULT_KEY} "
@@ -221,7 +192,7 @@ def emit(d):
     if picc_key and not is_zero(picc_key):
         w("# --- 6. change PICC master key LAST (after all apps exist) ---")
         picc_ks2 = int(hx(d.get("PICC Key Settings 2", "00")) or "0", 16)
-        picc_algo = algo_from_ks2(picc_ks2, picc_key)
+        picc_algo = key_type(picc_ks2, picc_key)
         ver = hx(d.get("PICC Key 00 Version", "00")) or "00"
         w(f"hf mfdes changekey -n 0 -t {PICC_DEFAULT_ALGO} -k {PICC_DEFAULT_KEY} "
           f"--newalgo {picc_algo} --newkey {picc_key} --newver {ver}")

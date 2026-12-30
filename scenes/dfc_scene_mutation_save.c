@@ -1,5 +1,4 @@
 #include "../dfc_i.h"
-#include "../dfc_credential_storage.h"
 
 enum SubmenuIndex {
     SubmenuIndexUpdate,
@@ -13,13 +12,22 @@ static void dfc_scene_mutation_save_submenu_callback(void* context, uint32_t ind
     view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
 }
 
-static void dfc_scene_mutation_save_return(Dfc* dfc) {
-    dfc->emulate_from_blank = false;
-    if(!furi_string_empty(dfc_credential_storage_load_path())) {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneSavedMenu);
+// Back to where the card came from, as it was before.
+static void dfc_scene_mutation_save_discard(Dfc* dfc) {
+    SceneManager* manager = dfc->scene_manager;
+    const FuriString* path = dfc_credential_storage_load_path();
+    char message[64];
+    bool found;
+    if(furi_string_empty(path)) {
+        found = scene_manager_search_and_switch_to_previous_scene(manager, DfcSceneBlankCard);
+    } else if(dfc_load_card(dfc, furi_string_get_cstr(path), message, sizeof(message))) {
+        found = scene_manager_search_and_switch_to_previous_scene(manager, DfcSceneSavedMenu);
     } else {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
+        dfc_credential_storage_show_error(message);
+        found = scene_manager_search_and_switch_to_previous_scene(manager, DfcSceneMainMenu);
     }
+    // Started on a card from the command line, there is no menu to go back to.
+    if(!found) view_dispatcher_stop(dfc->view_dispatcher);
 }
 
 void dfc_scene_mutation_save_on_enter(void* context) {
@@ -59,18 +67,15 @@ bool dfc_scene_mutation_save_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         scene_manager_set_scene_state(dfc->scene_manager, DfcSceneMutationSave, event.event);
         if(event.event == SubmenuIndexUpdate) {
-            if(dfc_credential_save_loaded(dfc->credential)) {
+            // After an error, which was shown, the choice is open again.
+            if(dfc_save_card(dfc, NULL))
                 scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveSuccess);
-            } else {
-                dfc_scene_mutation_save_return(dfc);
-            }
             consumed = true;
         } else if(event.event == SubmenuIndexSaveCopy || event.event == SubmenuIndexSave) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveName);
             consumed = true;
         } else if(event.event == SubmenuIndexDiscard) {
-            dfc_credential_clear_dirty(dfc->credential);
-            dfc_scene_mutation_save_return(dfc);
+            dfc_scene_mutation_save_discard(dfc);
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {

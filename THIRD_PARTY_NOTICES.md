@@ -20,13 +20,10 @@ license; the direct fork ancestry is `seos_compatible`.
 
 ## Portable engine and crypto
 
-- `lib/core`: [CinderSocket dfc-core](https://github.com/cindersocket/dfc-core),
-  GPL-2.0-or-later. Preserve [its license](lib/core/LICENSE).
+- `lib/dfc-core`: [CinderSocket dfc-core](https://github.com/cindersocket/dfc-core),
+  GPL-2.0-or-later. Preserve [its license](lib/dfc-core/LICENSE).
 - `lib/tiny-crypto-c`: Mistial Dev, GPL-2.0-or-later. Preserve
   [its license](lib/tiny-crypto-c/LICENSE) and source notices.
-- The core host tests use Evan Nemerson's µnit under the MIT license, retained
-  in [munit.h](lib/core/tests/munit/munit.h). µnit is not linked into the FAP.
-  Crypto repositories also contain test-only material with separate notices.
 
 The Git submodule entries pin the exact dependency revisions. Their host
 examples, tests, and benchmark tools are not included in the application build.

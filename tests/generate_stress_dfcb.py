@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from probe_dfcb import ROOT, build_tool, flipper_defines
+from app_build import ROOT, build, flipper_defines
 
 
 def main():
@@ -36,7 +36,7 @@ def main():
         cases.extend(((1, 8192, None), (8, 8192, None)))
     with tempfile.TemporaryDirectory(prefix="dfc-stress-") as tmp:
         executable = Path(tmp) / "make_stress_dfcb"
-        build_tool(ROOT / "tests/make_stress_dfcb.c", executable)
+        build("dfc_codec_desfire", [ROOT / "tests/make_stress_dfcb.c"], executable, plugin=False)
         for apps, payload, file_count in cases:
             if apps > max_apps or payload > pool_size:
                 continue

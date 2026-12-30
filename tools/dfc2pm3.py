@@ -22,7 +22,8 @@ warning. Keys are embedded so the simulated card can authenticate.
 """
 import sys
 import json
-import re
+
+from dfc_text_fields import hexclean, key_type, parse_dfc
 
 # A clean DESFire ATS that advertises higher bitrates (TA1=0x77). TL=0x06,
 # T0=0x75 (TA1/TB1/TC1 present, FSCI=5), TA1=0x77 (DR/DS 212/424/848),
@@ -35,10 +36,6 @@ GEN_VER = {
     "EV2": (0x12, 0x00),
     "EV3": (0x33, 0x00),
 }
-
-
-def hexclean(v):
-    return re.sub(r"[^0-9A-Fa-f]", "", v).upper()
 
 
 def storage_code(storage_bytes):
@@ -56,30 +53,6 @@ def storage_code(storage_bytes):
         if (1 << (c >> 1)) == n:
             return c
     return code or 0x1A
-
-
-def parse_dfc(text):
-    d = {}
-    for line in text.splitlines():
-        line = line.rstrip("\n")
-        s = line.strip()
-        if not s or ":" not in s:
-            continue
-        k, v = s.split(":", 1)
-        d[k.strip()] = v.strip()
-    return d
-
-
-def keytype_from(ks2, auth_mode, key_hex):
-    crypto = ks2 & 0xC0
-    if crypto == 0x80:
-        return "aes"
-    if crypto == 0x40:
-        return "3tdea"
-    # crypto == 0x00: DES or 2K3DES
-    if auth_mode.upper() == "D40" and len(key_hex) == 16:  # 8 bytes
-        return "des"
-    return "2tdea"
 
 
 FILETYPE = {
@@ -115,14 +88,13 @@ def build_app(d, prefix, aid_hex):
     ks2_hex = hexclean(d.get(prefix + "Key Settings 2", "00"))
     ks2 = int(ks2_hex, 16) if ks2_hex else 0
     numkeys = int(d.get(prefix + "Key Count", "1"))
-    auth_mode = d.get(prefix + "Authentication Mode", "D40")
     # pick key type from the first present key length
     first_key = hexclean(d.get(prefix + "Key 00", ""))
     app = {
         "KeySettings": ks1,
         "NumKeysRaw": f"{ks2:02X}",
         "NumKeys": numkeys,
-        "KeyType": keytype_from(ks2, auth_mode, first_key),
+        "KeyType": key_type(ks2, first_key),
         "Authenticated": True,
         "Keys": build_keys(d, prefix, numkeys),
     }

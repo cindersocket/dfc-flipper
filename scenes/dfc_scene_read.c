@@ -12,18 +12,25 @@ void dfc_scene_read_on_enter(void* context) {
     popup_set_header(popup, "Reading", 68, 30, AlignLeft, AlignTop);
     popup_set_icon(popup, 0, 3, &I_RFIDDolphinReceive_97x61);
 
-    dfc->poller = nfc_poller_alloc(dfc->nfc, NfcProtocolIso14443_4a);
-    if(!dfc->poller) {
+    // The open card says which application to read and holds its keys.
+    dfc_radio_take(dfc);
+    if(dfc_card_host_read(&dfc->card, dfc->nfc, dfc_card_notify, dfc) != DfcLoadOk) {
+        dfc_radio_leave(dfc);
         popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
         popup_set_text(popup, "Could not start\nreader", 64, 42, AlignCenter, AlignTop);
         view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
         return;
     }
-    nfc_poller_start(dfc->poller, dfc_worker_poller_callback, dfc);
 
     dfc_blink_start(dfc);
 
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+}
+
+// Ends the reader. The card is then what it read.
+static bool dfc_scene_read_finish(Dfc* dfc) {
+    dfc_radio_leave(dfc);
+    return dfc_card_host_describe(&dfc->card) == DfcLoadOk;
 }
 
 bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
@@ -32,7 +39,9 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
 
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventPollerSuccess) {
-            scene_manager_next_scene(dfc->scene_manager, DfcSceneReadSuccess);
+            scene_manager_next_scene(
+                dfc->scene_manager,
+                dfc_scene_read_finish(dfc) ? DfcSceneReadSuccess : DfcSceneReadError);
             consumed = true;
         } else if(event.event == DfcCustomEventPollerError) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneReadError);
@@ -49,11 +58,7 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
 void dfc_scene_read_on_exit(void* context) {
     Dfc* dfc = context;
 
-    if(dfc->poller) {
-        nfc_poller_stop(dfc->poller);
-        nfc_poller_free(dfc->poller);
-        dfc->poller = NULL;
-    }
+    dfc_radio_leave(dfc);
 
     // Clear view
     popup_reset(dfc->popup);

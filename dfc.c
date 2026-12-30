@@ -1,15 +1,17 @@
 #include "dfc_i.h"
 #include "dfc_launch_policy.h"
+#include "dfc_loopback.h"
+#include "dfc_memory.h"
 #include <furi/core/memmgr.h>
 #include <storage/storage.h>
 #include <toolbox/path.h>
 
-#define TAG                         "Dfc"
-#define DFC_HARDWARE_TEST_DIRECTORY "/ext/apps_data/dfc/.hardware-test/"
-#define DFC_HARDWARE_PROFILE_PATH   DFC_HARDWARE_TEST_DIRECTORY "profile.csv"
+#define TAG                       "Dfc"
+#define DFC_HARDWARE_PROFILE_PATH DFC_HARDWARE_TEST_DIRECTORY "profile.csv"
 
 static void dfc_hardware_profile_write(const Dfc* dfc) {
-    if(!dfc->hardware_test_mode) return;
+    const DfcHardwareTiming* timings = dfc_card_host_timings(&dfc->card);
+    if(!dfc->hardware_test_mode || !timings) return;
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(storage);
     if(storage_file_open(file, DFC_HARDWARE_PROFILE_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
@@ -23,18 +25,18 @@ static void dfc_hardware_profile_write(const Dfc* dfc) {
             "continuation_send_total,continuation_send_max\n"
             "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
             (unsigned long)furi_hal_cortex_instructions_per_microsecond(),
-            (unsigned long)dfc->hardware_read_prepare.count,
-            (unsigned long)dfc->hardware_read_prepare.total_cycles,
-            (unsigned long)dfc->hardware_read_prepare.max_cycles,
-            (unsigned long)dfc->hardware_read_send.count,
-            (unsigned long)dfc->hardware_read_send.total_cycles,
-            (unsigned long)dfc->hardware_read_send.max_cycles,
-            (unsigned long)dfc->hardware_continuation_prepare.count,
-            (unsigned long)dfc->hardware_continuation_prepare.total_cycles,
-            (unsigned long)dfc->hardware_continuation_prepare.max_cycles,
-            (unsigned long)dfc->hardware_continuation_send.count,
-            (unsigned long)dfc->hardware_continuation_send.total_cycles,
-            (unsigned long)dfc->hardware_continuation_send.max_cycles);
+            (unsigned long)timings[DfcTimingReadPrepare].count,
+            (unsigned long)timings[DfcTimingReadPrepare].total_cycles,
+            (unsigned long)timings[DfcTimingReadPrepare].max_cycles,
+            (unsigned long)timings[DfcTimingReadSend].count,
+            (unsigned long)timings[DfcTimingReadSend].total_cycles,
+            (unsigned long)timings[DfcTimingReadSend].max_cycles,
+            (unsigned long)timings[DfcTimingContinuationPrepare].count,
+            (unsigned long)timings[DfcTimingContinuationPrepare].total_cycles,
+            (unsigned long)timings[DfcTimingContinuationPrepare].max_cycles,
+            (unsigned long)timings[DfcTimingContinuationSend].count,
+            (unsigned long)timings[DfcTimingContinuationSend].total_cycles,
+            (unsigned long)timings[DfcTimingContinuationSend].max_cycles);
         if(length > 0 && (size_t)length < sizeof(row)) {
             storage_file_write(file, row, (size_t)length);
         }
@@ -79,13 +81,78 @@ void dfc_log_memory(const char* stage) {
 #endif
 }
 
-_Static_assert(
-    DFC_BUILD_PROFILE == DFC_PROFILE_FULL_EV3,
-    "The Flipper app must be built with the full EV3 profile");
+bool dfc_load_card(Dfc* dfc, const char* path, char* message, size_t message_size) {
+    // Frees the memory of the card before, which the text plugin may need.
+    dfc_card_host_close(&dfc->card);
+    dfc_log_memory("before card load");
+    uint8_t* data;
+    size_t length;
+    DfcFileInfo info;
+    DfcLoadStatus status = dfc_credential_storage_read(path, &data, &length, &info);
+    if(status == DfcLoadOk) status = dfc_card_host_open(&dfc->card, data, length, &info);
+    dfc_log_memory("after card load");
+    if(status == DfcLoadOk) return true;
+    FURI_LOG_E(TAG, "%s rejected: %u", path, (unsigned)status);
+    if(message) dfc_load_error_message(status, &info, message, message_size);
+    return false;
+}
+
+bool dfc_save_card(Dfc* dfc, const char* name) {
+    uint8_t* data;
+    size_t length;
+    const DfcFileInfo info = dfc->card.info;
+    const DfcLoadStatus status = dfc_card_host_encode(&dfc->card, &data, &length);
+    if(status != DfcLoadOk) {
+        char message[64];
+        dfc_load_error_message(status, &info, message, sizeof(message));
+        dfc_credential_storage_show_error(message);
+        return false;
+    }
+    // The text plugin needs the memory of the card.
+    dfc_card_host_close(&dfc->card);
+    const bool saved = name ? dfc_credential_storage_save_as(name, data, length) :
+                              dfc_credential_storage_save_loaded(data, length);
+    if(saved) {
+        dfc_discard(data, length);
+    } else {
+        dfc_card_host_open(&dfc->card, data, length, &info);
+        dfc->card.unsaved = true;
+    }
+    return saved;
+}
+
+void dfc_radio_take(Dfc* dfc) {
+    if(!dfc->nfc) dfc->nfc = nfc_alloc();
+}
+
+void dfc_radio_leave(Dfc* dfc) {
+    dfc_card_host_stop(&dfc->card);
+    if(dfc->nfc) nfc_free(dfc->nfc);
+    dfc->nfc = NULL;
+}
+
+void dfc_card_notify(void* context, DfcCardEvent event) {
+    static const uint32_t events[] = {
+        [DfcCardEventIdle] = DfcCustomEventEmulate,
+        [DfcCardEventAppSelected] = DfcCustomEventAppSelected,
+        [DfcCardEventAuthenticated] = DfcCustomEventAuthenticated,
+        [DfcCardEventFileRequested] = DfcCustomEventFileRequested,
+        [DfcCardEventReadDone] = DfcCustomEventPollerSuccess,
+        [DfcCardEventReadFailed] = DfcCustomEventPollerError,
+    };
+    Dfc* dfc = context;
+    view_dispatcher_send_custom_event(dfc->view_dispatcher, events[event]);
+}
 
 bool dfc_custom_event_callback(void* context, uint32_t event) {
     furi_assert(context);
     Dfc* dfc = context;
+#if DFC_ENABLE_LOOPBACK
+    if(event == DfcCustomEventLoopback && dfc->link) {
+        dfc_loopback_event(dfc->link);
+        return true;
+    }
+#endif
     return scene_manager_handle_custom_event(dfc->scene_manager, event);
 }
 
@@ -111,12 +178,6 @@ Dfc* dfc_alloc() {
     view_dispatcher_set_custom_event_callback(dfc->view_dispatcher, dfc_custom_event_callback);
     view_dispatcher_set_navigation_event_callback(dfc->view_dispatcher, dfc_back_event_callback);
     view_dispatcher_set_tick_event_callback(dfc->view_dispatcher, dfc_tick_event_callback, 100);
-
-    dfc->nfc = nfc_alloc();
-
-    // Nfc device
-    dfc->nfc_device = nfc_device_alloc();
-    nfc_device_set_loading_callback(dfc->nfc_device, dfc_show_loading_popup, dfc);
 
     // Open GUI record
     dfc->gui = furi_record_open(RECORD_GUI);
@@ -147,7 +208,6 @@ Dfc* dfc_alloc() {
     view_dispatcher_add_view(dfc->view_dispatcher, DfcViewWidget, widget_get_view(dfc->widget));
 
     dfc_credential_storage_init();
-    dfc->credential = dfc_credential_alloc();
 
     // File Browser
     dfc->file_browser = file_browser_alloc(dfc_credential_storage_load_path());
@@ -160,29 +220,12 @@ Dfc* dfc_alloc() {
 void dfc_free(Dfc* dfc) {
     furi_assert(dfc);
 
-    if(dfc->listener) {
-        nfc_listener_stop(dfc->listener);
-        nfc_listener_free(dfc->listener);
-        dfc->listener = NULL;
-    }
-
-    if(dfc->poller) {
-        nfc_poller_stop(dfc->poller);
-        nfc_poller_free(dfc->poller);
-        dfc->poller = NULL;
-    }
-
-    if(dfc->radio_tx_buffer) {
-        bit_buffer_free(dfc->radio_tx_buffer);
-        dfc->radio_tx_buffer = NULL;
-    }
-
+    // The loader can close the app in any scene, and only leaving the scene stops
+    // what it started.
+    scene_manager_stop(dfc->scene_manager);
+    dfc_card_host_stop(&dfc->card);
     dfc_hardware_profile_write(dfc);
-
-    nfc_free(dfc->nfc);
-
-    // Nfc device
-    nfc_device_free(dfc->nfc_device);
+    dfc_card_host_close(&dfc->card);
 
     // Submenu
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewMenu);
@@ -218,21 +261,11 @@ void dfc_free(Dfc* dfc) {
     furi_record_close(RECORD_GUI);
     dfc->gui = NULL;
 
-    // A loader-forced shutdown can bypass the active scene's exit handler.
-    dfc_blink_stop(dfc);
-
     // Notifications
     furi_record_close(RECORD_NOTIFICATION);
     dfc->notifications = NULL;
 
-    memset(dfc->credential, 0, sizeof(*dfc->credential));
-    dfc_credential_free(dfc->credential);
     dfc_credential_storage_deinit();
-
-    if(dfc->dfc_emulator) {
-        dfc_emulator_free(dfc->dfc_emulator);
-        dfc->dfc_emulator = NULL;
-    }
 
     free(dfc);
 }
@@ -284,17 +317,35 @@ int32_t dfc_app(void* p) {
     Dfc* dfc = dfc_alloc();
     dfc_log_memory("after app alloc");
 
+#if DFC_ENABLE_LOOPBACK
+    // No scene and no radio: the card is driven over the CLI and back leaves the app.
+    if(args && strcmp(args, DFC_LOOPBACK_ARGUMENT) == 0) {
+        popup_set_header(dfc->popup, "Loopback", 64, 20, AlignCenter, AlignTop);
+        popup_set_text(dfc->popup, "CLI command: dfc", 64, 40, AlignCenter, AlignTop);
+        view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+        dfc->link = dfc_loopback_start(dfc);
+        if(dfc->link) {
+            view_dispatcher_run(dfc->view_dispatcher);
+            dfc_loopback_stop(dfc->link);
+            dfc->link = NULL;
+        } else {
+            dfc_credential_storage_show_error("Out of memory");
+        }
+        dfc_free(dfc);
+        return 0;
+    }
+#endif
+
     if(args && args[0]) {
         const char* fixture_path = dfc_launch_hardware_test_path(args);
         const char* emulate_path = fixture_path ? NULL : dfc_launch_emulate_path(args);
         if(fixture_path || emulate_path) {
             const char* path = fixture_path ? fixture_path : emulate_path;
-            DfcCredentialLoadStatus status = DfcCredentialLoadStatusOpenFailed;
-            if(!dfc_credential_load_path(dfc->credential, path, &status)) {
-                FURI_LOG_E(TAG, "launch credential rejected: %u", (unsigned)status);
+            if(!dfc_load_card(dfc, path, NULL, 0)) {
                 dfc_free(dfc);
                 return 1;
             }
+            furi_string_set_str(dfc_credential_storage_load_path(), path);
             // A hardware-test fixture keeps its special mutation handling; a plain
             // "--emulate" credential behaves like one chosen from the menu, and is
             // named from its file so the UI and navigation markers identify it.

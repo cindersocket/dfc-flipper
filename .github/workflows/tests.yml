@@ -21,32 +21,15 @@ jobs:
           task: lint
           skip-setup: true
 
-  # Test the pinned engine with the same crypto dependencies as the app.
-  engine-tests:
+  # The plugins and, in tests/fault_test.py, the whole app on the runner, with
+  # sanitizers. The engine has its own suites.
+  host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Run the engine suite
-        run: >-
-          make -C lib/core/tests test
-          CRYPTO_BACKEND=tiny
-          TINY_CRYPTO_DIR=../../tiny-crypto-c
-      - name: Run app behavioral and security regression checks
+      - name: Run app and plugin tests
         run: |
           python3 -m unittest discover -s tests -p '*_test.py' -v
           python3 tests/bytebuf_security_test.py
-
-  engine-sanitizers:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: Run engine suite with ASan and UBSan
-        run: >-
-          make -C lib/core/tests test
-          CRYPTO_BACKEND=tiny
-          TINY_CRYPTO_DIR=../../tiny-crypto-c
-          SANITIZE=address,undefined
