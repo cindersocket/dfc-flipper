@@ -51,6 +51,41 @@ static void send(DfcRadio* radio, uint8_t* frame, size_t length) {
     dfc_radio_send(radio, frame, length * 8);
 }
 
+#ifndef DFC_DEBUG_TIMING
+#define DFC_DEBUG_TIMING 0
+#endif
+
+#if DFC_DEBUG_TIMING
+// One line per command, written after the reply is on air, so that it costs the
+// reader no waiting time. `st` is the native status: 00, AF for more, else an error.
+static void log_timing(
+    const DfcRunningCard* card,
+    const uint8_t* frame,
+    size_t length,
+    size_t reply_length,
+    uint32_t cycles) {
+    if(!dfc_iso_dep_is_i_block(frame[0])) return;
+    const size_t prefix = frame[0] & DFC_ISO_DEP_CID ? 2 : 1;
+    if(length <= prefix) return;
+    const bool wrapped = frame[prefix] == DFC_ISO7816_CLA_WRAPPER && length > prefix + 1;
+    const uint8_t command = frame[prefix + (wrapped ? 1 : 0)];
+    // A wrapped reply ends in 91 and the status. A native one starts with it.
+    uint8_t status = 0xFF;
+    if(reply_length > prefix)
+        status = wrapped ? card->reply[reply_length - 1] : card->reply[prefix];
+    const DfcEmulator* emulator = card->session->emulator;
+    FURI_LOG_I(
+        "DfcEmulator",
+        "TMG cmd=%02X rx=%u proc_us=%lu st=%02X ch=%u chlen=%u",
+        command,
+        (unsigned)length,
+        (unsigned long)(cycles / furi_hal_cortex_instructions_per_microsecond()),
+        status,
+        (unsigned)emulator->pending_chain_offset,
+        (unsigned)emulator->pending_chain_len);
+}
+#endif
+
 static void timing_add(DfcHardwareTiming* timing, uint32_t cycles) {
     timing->count++;
     timing->total_cycles += cycles;
@@ -135,6 +170,9 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
         const DfcEmulator* emulator = card->session->emulator;
         card->read_chain_active = emulator->pending_chain_offset < emulator->pending_chain_len;
     }
+#if DFC_DEBUG_TIMING
+    if(was_active) log_timing(card, data, length, reply_length, prepared - started);
+#endif
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
     if(was_active && dfc_iso_dep_is_deselect(data[0]) && card->notify)

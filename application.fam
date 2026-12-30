@@ -24,6 +24,12 @@ DFC_CARD_CDEFINES = [
     # for any live-reader run; only enable for local-sim/host debugging where there
     # is no FWT deadline.
     ("DFC_DEBUG_APDU", "0"),
+    # DFC_DEBUG_TIMING logs one post-send "TMG cmd=.. rx=.. proc_us=.. st=.." line
+    # per command. It measures AFTER the response is sent, so it is FWT-safe, unlike
+    # DFC_DEBUG_APDU. It does enlarge the engine plugin, so keep it at 0 for release /
+    # tight-heap builds and enable only to probe per-command processing time or a
+    # reject status on hardware.
+    ("DFC_DEBUG_TIMING", "0"),
     # Sized for the full multi-application enrollment: 16 apps, 28 standard-data
     # files totalling 3740 B of file data, 17 AES keys (15 apps x1 + 1 app x2).
     # The reader creates every file before writing, so MAX_FILES/POOL must hold the

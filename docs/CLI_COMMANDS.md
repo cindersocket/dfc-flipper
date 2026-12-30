@@ -279,7 +279,7 @@ log
 # DfcSceneEmulate / DfcEmulator lines stream here; Ctrl-C to stop.
 ```
 In an instrumented build (`DFC_DEBUG_TIMING=1`) each processed command prints a line like
-`TMG cmd=<hex> rx=<n> proc_us=<µs> st=<native status> ch=.. chlen=.. chexp=..`, logged
+`TMG cmd=<hex> rx=<n> proc_us=<µs> st=<native status> ch=.. chlen=..`, logged
 after the response is sent (FWT-safe). `proc_us` well under ~77 000 means processing is
 not the bottleneck; `st` is the native DESFire status byte (`00` OK, `AF` additional
 frame, else an error code).
@@ -290,9 +290,10 @@ free                              # total / free / min-ever-free
 free_blocks                       # contiguous-block map
 sysctl heap_track all             # attribute allocations, then re-run free
 ```
-A text `.dfc` load pulls in the ~14 KB text-codec plugin, which needs one contiguous
-block; a binary `.dfcb` is decoded in place and needs none. If a text load fails with
-"out of memory", `free_blocks` shows whether it is fragmentation or a hard shortfall.
+Every plugin needs one contiguous block while it is loaded. A text `.dfc` load pulls
+in the ~22 KB text import plugin and then the 13 to 20 KB codec plugin; a binary `.dfcb`
+needs only the codec. Emulation loads the 57 to 87 KB engine. If a load fails with "out
+of memory", `free_blocks` shows whether it is fragmentation or a hard shortfall.
 
 ### Inspect / manage credential files on the device
 ```
