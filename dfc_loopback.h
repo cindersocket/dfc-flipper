@@ -12,11 +12,11 @@
 typedef struct DfcLink DfcLink;
 
 // Registers the command. NULL without memory.
-DfcLink* dfc_loopback_start(Dfc* dfc);
+DFC_SHORT_CALL DfcLink* dfc_loopback_start(Dfc* dfc);
 // Runs the waiting line. On the app's thread, for DfcCustomEventLoopback.
-void dfc_loopback_event(DfcLink* link);
+DFC_SHORT_CALL void dfc_loopback_event(DfcLink* link);
 // Removes the command and waits for one in progress. After the view dispatcher
 // stopped and while it still exists.
-void dfc_loopback_stop(DfcLink* link);
+DFC_SHORT_CALL void dfc_loopback_stop(DfcLink* link);
 
 #endif

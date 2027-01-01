@@ -11,6 +11,6 @@ typedef struct {
 } DfcPlugin;
 
 // `name` is the file name without its extension.
-DfcLoadStatus
+DFC_SHORT_CALL DfcLoadStatus
     dfc_plugin_open(DfcPlugin* plugin, const char* name, const char* id, uint32_t version);
-void dfc_plugin_close(DfcPlugin* plugin);
+DFC_SHORT_CALL void dfc_plugin_close(DfcPlugin* plugin);

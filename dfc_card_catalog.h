@@ -8,6 +8,14 @@
 #include "dfc_card_status.h"
 #include "dfc_file.h"
 
+#ifndef DFC_SHORT_CALL
+#if defined(__arm__) && defined(__GNUC__) && !defined(__clang__)
+#define DFC_SHORT_CALL __attribute__((short_call))
+#else
+#define DFC_SHORT_CALL
+#endif
+#endif
+
 typedef enum {
     DfcLoadOk,
     DfcLoadOpenFailed,
@@ -37,14 +45,15 @@ typedef struct {
 
 // The builds that may hold a card of `type`, the smallest first, `*count` of them.
 // A file that one build calls unsupported is for the next one.
-const DfcCardBuild* dfc_card_builds(uint8_t card_type, size_t* count);
+DFC_SHORT_CALL const DfcCardBuild* dfc_card_builds(uint8_t card_type, size_t* count);
 
 // What the probe of a whole file, or of enough of it, means for the user.
-DfcLoadStatus dfc_load_status_of_probe(DfcModelStatus status, const DfcFileInfo* info);
-DfcLoadStatus dfc_load_status_of_card(DfcCardStatus status);
+DFC_SHORT_CALL DfcLoadStatus
+    dfc_load_status_of_probe(DfcModelStatus status, const DfcFileInfo* info);
+DFC_SHORT_CALL DfcLoadStatus dfc_load_status_of_card(DfcCardStatus status);
 
 // Text for a dialog, a few short lines.
-void dfc_load_error_message(
+DFC_SHORT_CALL void dfc_load_error_message(
     DfcLoadStatus status,
     const DfcFileInfo* info,
     char* out,

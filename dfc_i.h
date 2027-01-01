@@ -86,37 +86,37 @@ typedef enum {
     DfcViewFileBrowser,
 } DfcView;
 
-void dfc_text_store_set(Dfc* dfc, const char* text);
+DFC_SHORT_CALL void dfc_text_store_set(Dfc* dfc, const char* text);
 
-void dfc_text_store_clear(Dfc* dfc);
+DFC_SHORT_CALL void dfc_text_store_clear(Dfc* dfc);
 
-void dfc_blink_start(Dfc* dfc);
+DFC_SHORT_CALL void dfc_blink_start(Dfc* dfc);
 
-void dfc_blink_stop(Dfc* dfc);
+DFC_SHORT_CALL void dfc_blink_stop(Dfc* dfc);
 
-void dfc_log_memory(const char* stage);
+DFC_SHORT_CALL void dfc_log_memory(const char* stage);
 
 // Loads a file and opens its card. On failure `message`, when given, receives the
 // reason for the user.
-bool dfc_load_card(Dfc* dfc, const char* path, char* message, size_t message_size);
+DFC_SHORT_CALL bool dfc_load_card(Dfc* dfc, const char* path, char* message, size_t message_size);
 
 // Saves the open card, as the loaded file when `name` is NULL, and closes it. It
 // stays open when that fails.
-bool dfc_save_card(Dfc* dfc, const char* name);
+DFC_SHORT_CALL bool dfc_save_card(Dfc* dfc, const char* name);
 
 // Allocates the radio worker before loading a plugin (keeping heap order LIFO)
 // and frees it after the plugin unloads.
-bool dfc_radio_take(Dfc* dfc);
-void dfc_radio_leave(Dfc* dfc);
+DFC_SHORT_CALL bool dfc_radio_take(Dfc* dfc);
+DFC_SHORT_CALL void dfc_radio_leave(Dfc* dfc);
 
 // Submenu, Widget and TextInput are kept only while a scene uses them, leaving
 // heap for plugins and card memory.
-Submenu* dfc_submenu_take(Dfc* dfc);
-void dfc_submenu_leave(Dfc* dfc);
-Widget* dfc_widget_take(Dfc* dfc);
-void dfc_widget_leave(Dfc* dfc);
-TextInput* dfc_text_input_take(Dfc* dfc);
-void dfc_text_input_leave(Dfc* dfc);
+DFC_SHORT_CALL Submenu* dfc_submenu_take(Dfc* dfc);
+DFC_SHORT_CALL void dfc_submenu_leave(Dfc* dfc);
+DFC_SHORT_CALL Widget* dfc_widget_take(Dfc* dfc);
+DFC_SHORT_CALL void dfc_widget_leave(Dfc* dfc);
+DFC_SHORT_CALL TextInput* dfc_text_input_take(Dfc* dfc);
+DFC_SHORT_CALL void dfc_text_input_leave(Dfc* dfc);
 
 // For DfcCardNotify, with a Dfc as the context.
 void dfc_card_notify(void* context, DfcCardEvent event);
