@@ -31,8 +31,7 @@ void dfc_port_notify(void* context, DfcEvent event) {
 }
 
 struct DfcRunningCard {
-    DfcCredential* credential; // The app's, untouched until a read is complete
-    DfcCredential* work; // A copy that the read fills
+    DfcCredential* credential; // Untouched until a read completes
     NfcPoller* poller;
     bool done;
     DfcCardNotify notify;
@@ -45,7 +44,6 @@ typedef struct {
     BitBuffer* rx;
     DfcReaderSession session;
     DfcReaderExchange exchange;
-    uint8_t frame[FRAME_MAX];
 } Reader;
 
 // Runs the operation that `begun` says has started.
@@ -53,22 +51,28 @@ static bool run(Reader* reader, DfcReaderStatus begun) {
     DfcReaderStatus status = begun;
     const uint8_t* answer = NULL;
     size_t answer_length = 0;
+    // Lives on the 8 KB NfcWorker stack rather than Reader heap.
+    uint8_t frame[FRAME_MAX];
+    size_t max_written = 0;
     while(status == DfcReaderOk || status == DfcReaderPending) {
         size_t length = 0;
-        status = dfc_reader_step(
-            &reader->exchange, answer, answer_length, reader->frame, FRAME_MAX, &length);
+        status =
+            dfc_reader_step(&reader->exchange, answer, answer_length, frame, FRAME_MAX, &length);
+        if(length > max_written) max_written = length;
         if(status != DfcReaderPending) break;
-        bit_buffer_copy_bytes(reader->tx, reader->frame, length);
+        bit_buffer_copy_bytes(reader->tx, frame, length);
         bit_buffer_reset(reader->rx);
         const Iso14443_4aError error =
             iso14443_4a_poller_send_block(reader->poller, reader->tx, reader->rx);
         if(error != Iso14443_4aErrorNone) {
             FURI_LOG_W(TAG, "no answer, error %d", error);
+            if(max_written) dfc_secure_wipe(frame, max_written);
             return false;
         }
         answer = bit_buffer_get_data(reader->rx);
         answer_length = bit_buffer_get_size_bytes(reader->rx);
     }
+    if(max_written) dfc_secure_wipe(frame, max_written);
     if(status != DfcReaderOk)
         FURI_LOG_W(
             TAG,
@@ -147,14 +151,18 @@ static uint8_t read_mode(const DfcFile* file, uint8_t key_number) {
     return by_all && !by_key ? DFC_COMM_PLAIN : file->comm_settings & DFC_COMM_MODE_MASK;
 }
 
-static bool
-    read_file(Reader* reader, DfcCredential* credential, DfcFile* file, uint8_t key_number) {
-    uint32_t size = 0;
-    if(!dfc_file_get_declared_size(file, &size)) return false;
-    if(!dfc_file_resize(credential, file, size)) {
-        FURI_LOG_W(TAG, "no room for file %u", file->number);
-        return false;
-    }
+typedef struct {
+    size_t file_index;
+    size_t offset;
+    uint32_t size;
+} StagedFile;
+
+static bool read_file_into(
+    Reader* reader,
+    const DfcFile* file,
+    uint8_t key_number,
+    uint8_t* dst,
+    uint32_t size) {
     const uint8_t mode = read_mode(file, key_number);
     for(uint32_t offset = 0; offset < size;) {
         const uint32_t wanted = MIN(size - offset, (uint32_t)READ_CHUNK);
@@ -165,30 +173,114 @@ static bool
             return false;
         const uint8_t* data = dfc_reader_result_data(&reader->exchange, &length);
         if(!data || length != wanted) return false;
-        memcpy(dfc_file_data(credential, file) + offset, data, length);
+        memcpy(dst + offset, data, length);
         offset += length;
     }
-    file->contents_complete = true;
     return true;
 }
 
-// Reads the data files of the first application, using its first key. Values and
-// records stay as the credential has them.
-static bool read_application(Reader* reader, DfcCredential* credential) {
+// Reads the data files of the first application, using its first key. Stages
+// bytes in a compact buffer so `credential` stays untouched if a read fails.
+static bool read_application(
+    Reader* reader,
+    DfcCredential* credential,
+    const uint8_t* uid,
+    size_t uid_len) {
     const DfcApplication* app = dfc_credential_get_primary_application_const(credential);
+    if(!app) return false;
+
+    size_t existing_bytes = 0;
+    size_t total_bytes = 0;
+    size_t file_count = 0;
+    for(size_t i = 0; i < credential->num_files; i++) {
+        const DfcFile* file = &credential->files[i];
+        if(file->app_index != 0 || !dfc_file_type_is_data(file->type)) continue;
+        uint32_t size = 0;
+        if(!dfc_file_get_declared_size(file, &size) || size > DFC_MAX_FILE_DATA) {
+            FURI_LOG_W(TAG, "invalid size for file %u", file->number);
+            return false;
+        }
+        if(size > DFC_FILE_POOL_SIZE - total_bytes) {
+            FURI_LOG_W(TAG, "no room for file %u", file->number);
+            return false;
+        }
+        existing_bytes += file->data_len;
+        total_bytes += size;
+        file_count++;
+    }
+    if(credential->file_pool_used - existing_bytes + total_bytes > DFC_FILE_POOL_SIZE) {
+        FURI_LOG_W(TAG, "file pool too small for read");
+        return false;
+    }
+
     DfcCommand select;
-    if(!app || dfc_command_select_application(&select, app->aid, NULL) != DfcCommandOk ||
+    if(dfc_command_select_application(&select, app->aid, NULL) != DfcCommandOk ||
        !command(reader, &select, DFC_COMM_PLAIN) || !authenticate(reader, credential, 0))
         return false;
-    for(size_t i = 0; i < credential->num_files; i++) {
-        DfcFile* file = &credential->files[i];
-        if(file->app_index != 0 || !dfc_file_type_is_data(file->type)) continue;
-        if(!read_file(reader, credential, file, 0)) return false;
+
+    StagedFile* staged_files = file_count ? dfc_try_alloc(file_count * sizeof(StagedFile)) : NULL;
+    uint8_t* staged_data = total_bytes ? dfc_try_alloc(total_bytes) : NULL;
+    if((file_count && !staged_files) || (total_bytes && !staged_data)) {
+        dfc_discard(staged_data, total_bytes);
+        dfc_discard(staged_files, file_count * sizeof(StagedFile));
+        return false;
     }
-    return true;
+
+    size_t staged_index = 0;
+    size_t staged_offset = 0;
+    bool ok = true;
+    for(size_t i = 0; i < credential->num_files && ok; i++) {
+        const DfcFile* file = &credential->files[i];
+        if(file->app_index != 0 || !dfc_file_type_is_data(file->type)) continue;
+        uint32_t size = 0;
+        dfc_file_get_declared_size(file, &size);
+        staged_files[staged_index++] = (StagedFile){
+            .file_index = i,
+            .offset = staged_offset,
+            .size = size,
+        };
+        if(size && staged_data)
+            ok = read_file_into(reader, file, 0, staged_data + staged_offset, size);
+        staged_offset += size;
+    }
+
+    if(ok) {
+        // Release existing slices for files that will change size first so the
+        // compacted pool has the full headroom verified above.
+        for(size_t i = 0; i < staged_index; i++) {
+            DfcFile* file = &credential->files[staged_files[i].file_index];
+            if(file->data_len != staged_files[i].size) dfc_file_release(credential, file);
+        }
+        for(size_t i = 0; i < staged_index; i++) {
+            DfcFile* file = &credential->files[staged_files[i].file_index];
+            if(!dfc_file_resize(credential, file, staged_files[i].size)) {
+                ok = false;
+                break;
+            }
+            if(staged_files[i].size && staged_data)
+                memcpy(
+                    dfc_file_data(credential, file),
+                    staged_data + staged_files[i].offset,
+                    staged_files[i].size);
+            file->contents_complete = true;
+        }
+        if(ok && uid && uid_len <= sizeof(credential->uid)) {
+            memcpy(credential->uid, uid, uid_len);
+            credential->uid_len = uid_len;
+        }
+        if(ok) dfc_credential_mark_dirty(credential);
+    }
+
+    dfc_discard(staged_data, total_bytes);
+    dfc_discard(staged_files, file_count * sizeof(StagedFile));
+    return ok;
 }
 
-static bool read_card(DfcCredential* credential, Iso14443_4aPoller* poller) {
+static bool read_card(
+    DfcCredential* credential,
+    Iso14443_4aPoller* poller,
+    const uint8_t* uid,
+    size_t uid_len) {
     Reader* reader = dfc_try_alloc(sizeof(Reader));
     if(!reader) return false;
     memset(reader, 0, sizeof(*reader));
@@ -196,7 +288,7 @@ static bool read_card(DfcCredential* credential, Iso14443_4aPoller* poller) {
     reader->tx = bit_buffer_alloc(FRAME_MAX);
     reader->rx = bit_buffer_alloc(FRAME_MAX);
     dfc_reader_session_init(&reader->session);
-    const bool ok = read_application(reader, credential);
+    const bool ok = read_application(reader, credential, uid, uid_len);
     bit_buffer_free(reader->tx);
     bit_buffer_free(reader->rx);
     dfc_discard(reader, sizeof(*reader));
@@ -219,13 +311,7 @@ static NfcCommand poller_callback(NfcGenericEvent event, void* context) {
 
     size_t uid_len = 0;
     const uint8_t* uid = iso14443_4a_get_uid(nfc_poller_get_data(card->poller), &uid_len);
-    // Each try starts from the card as the app has it.
-    memcpy(card->work, card->credential, sizeof(*card->work));
-    if(uid && uid_len <= sizeof(card->work->uid)) {
-        memcpy(card->work->uid, uid, uid_len);
-        card->work->uid_len = uid_len;
-    }
-    card->done = read_card(card->work, event.instance);
+    card->done = read_card(card->credential, event.instance, uid, uid_len);
     card->notify(card->notify_context, card->done ? DfcCardEventReadDone : DfcCardEventReadFailed);
     return NfcCommandStop;
 }
@@ -233,13 +319,7 @@ static NfcCommand poller_callback(NfcGenericEvent event, void* context) {
 static bool card_stop(DfcRunningCard* card) {
     nfc_poller_stop(card->poller);
     nfc_poller_free(card->poller);
-    // A read that failed half way leaves the app's card as it was.
     const bool changed = card->done;
-    if(changed) {
-        memcpy(card->credential, card->work, sizeof(*card->credential));
-        dfc_credential_mark_dirty(card->credential);
-    }
-    dfc_discard(card->work, sizeof(*card->work));
     dfc_discard(card, sizeof(*card));
     return changed;
 }
@@ -260,10 +340,8 @@ static DfcRunningCard* card_start(
     card->credential = model;
     card->notify = notify;
     card->notify_context = context;
-    card->work = dfc_try_alloc(sizeof(*card->work));
-    if(card->work) card->poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_4a);
+    card->poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_4a);
     if(!card->poller) {
-        dfc_discard(card->work, sizeof(*card->work));
         dfc_discard(card, sizeof(*card));
         return NULL;
     }

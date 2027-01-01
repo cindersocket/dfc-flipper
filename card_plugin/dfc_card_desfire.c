@@ -27,7 +27,6 @@ struct DfcRunningCard {
     void* notify_context;
     DfcHardwareTiming timings[DfcTimingCount];
     bool read_chain_active;
-    uint8_t reply[DFC_RADIO_FRAME_MAX];
 };
 
 // The engine reports events without a card. There is one at a time.
@@ -62,6 +61,7 @@ static void log_timing(
     const DfcRunningCard* card,
     const uint8_t* frame,
     size_t length,
+    const uint8_t* reply,
     size_t reply_length,
     uint32_t cycles) {
     if(!dfc_iso_dep_is_i_block(frame[0])) return;
@@ -71,8 +71,7 @@ static void log_timing(
     const uint8_t command = frame[prefix + (wrapped ? 1 : 0)];
     // A wrapped reply ends in 91 and the status. A native one starts with it.
     uint8_t status = 0xFF;
-    if(reply_length > prefix)
-        status = wrapped ? card->reply[reply_length - 1] : card->reply[prefix];
+    if(reply_length > prefix) status = wrapped ? reply[reply_length - 1] : reply[prefix];
     const DfcEmulator* emulator = card->session->emulator;
     FURI_LOG_I(
         "DfcEmulator",
@@ -146,12 +145,14 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     const uint16_t crc = dfc_crc16_iso14443(data, length);
     if(data[length] != (uint8_t)crc || data[length + 1] != (uint8_t)(crc >> 8)) return true;
 
+    // Lives on the 8 KB NfcWorker stack rather than DfcRunningCard heap.
+    uint8_t reply[DFC_RADIO_FRAME_MAX];
     const bool was_active = card->session->iso_dep_selected;
     if(was_active && dfc_iso_dep_is_pps(data[0]) &&
        card->credential->card.generation != DfcGenerationEv1) {
         if(is_usable_pps(data, length)) {
-            card->reply[0] = data[0];
-            send(radio, card->reply, 1);
+            reply[0] = data[0];
+            send(radio, reply, 1);
         }
         return true;
     }
@@ -161,9 +162,9 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     const uint32_t started = DWT->CYCCNT;
     size_t reply_length = 0;
     const DfcVirtualPiccStatus status = dfc_virtual_picc_iso_dep_frame_exchange(
-        card->session, data, length, card->reply, sizeof(card->reply) - 2, &reply_length);
+        card->session, data, length, reply, sizeof(reply) - 2, &reply_length);
     const uint32_t prepared = DWT->CYCCNT;
-    if(status == DfcVirtualPiccStatusOk && reply_length) send(radio, card->reply, reply_length);
+    if(status == DfcVirtualPiccStatusOk && reply_length) send(radio, reply, reply_length);
     if(timed) {
         timing_add(&card->timings[kind], prepared - started);
         timing_add(&card->timings[kind + 1], DWT->CYCCNT - prepared);
@@ -171,8 +172,9 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
         card->read_chain_active = emulator->pending_chain_offset < emulator->pending_chain_len;
     }
 #if DFC_DEBUG_TIMING
-    if(was_active) log_timing(card, data, length, reply_length, prepared - started);
+    if(was_active) log_timing(card, data, length, reply, reply_length, prepared - started);
 #endif
+    if(reply_length) dfc_secure_wipe(reply, reply_length + 2);
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
     if(was_active && dfc_iso_dep_is_deselect(data[0]) && card->notify)
