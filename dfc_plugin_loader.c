@@ -5,6 +5,8 @@
 #include <loader/firmware_api/firmware_api.h>
 #include <storage/storage.h>
 
+#include <stdio.h>
+
 #define TAG "DfcPlugin"
 
 void dfc_plugin_close(DfcPlugin* plugin) {
@@ -22,12 +24,14 @@ static bool plugin_exists(const char* path) {
 DfcLoadStatus
     dfc_plugin_open(DfcPlugin* plugin, const char* name, const char* id, uint32_t version) {
     *plugin = (DfcPlugin){0};
-    FuriString* path = furi_string_alloc_printf("%s/%s.fal", APP_ASSETS_PATH("plugins"), name);
+    char path[96];
+    const int written =
+        snprintf(path, sizeof(path), "%s/%s.fal", APP_ASSETS_PATH("plugins"), name);
+    if(written <= 0 || (size_t)written >= sizeof(path)) return DfcLoadPluginMissing;
     DfcLoadStatus status = DfcLoadPluginMissing;
-    if(plugin_exists(furi_string_get_cstr(path))) {
+    if(plugin_exists(path)) {
         plugin->manager = plugin_manager_alloc(id, version, firmware_api_interface);
-        const PluginManagerError error =
-            plugin_manager_load_single(plugin->manager, furi_string_get_cstr(path));
+        const PluginManagerError error = plugin_manager_load_single(plugin->manager, path);
         if(error == PluginManagerErrorNone) {
             plugin->api = plugin_manager_get_ep(plugin->manager, 0);
             status = DfcLoadOk;
@@ -44,6 +48,5 @@ DfcLoadStatus
             dfc_plugin_close(plugin);
         }
     }
-    furi_string_free(path);
     return status;
 }
