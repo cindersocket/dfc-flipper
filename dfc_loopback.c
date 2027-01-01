@@ -16,7 +16,7 @@
 // A dfcb of 2 KB of file data in one line, and no more than the heap stands.
 #define LINE_LIMIT    4608u
 // The longest answer a card here gives: a whole file of 1 KB with its framing.
-#define RESPONSE_SIZE 1536u
+#define RESPONSE_SIZE 1056u
 #define OUTPUT_SIZE   256u
 #define POLL_MS       20u
 // The app thread drops the rest of an answer that nobody takes for this long.
@@ -47,7 +47,6 @@ struct DfcLink {
     char type_name[NAME_SIZE];
     uint8_t* buffer;
     size_t buffer_size;
-    uint8_t response[RESPONSE_SIZE];
 };
 
 // ---------------------------------------------------------------- the card ---
@@ -140,10 +139,7 @@ static DfcLoopbackStatus open_path(DfcLink* link, const char* path) {
     // Frees the memory of the card before, which the text plugin may need.
     close_card(link);
     DfcLoadStatus status = dfc_credential_storage_read(path, &data, &length, &info);
-    if(status == DfcLoadOk) {
-        if(info.text) data = dfc_settle(data, length);
-        status = dfc_card_host_open(&link->dfc->card, data, length, &info);
-    }
+    if(status == DfcLoadOk) status = dfc_card_host_open(&link->dfc->card, data, length, &info);
     if(status != DfcLoadOk) return status_of(status);
     return attach(link, file_name(path));
 }
@@ -209,12 +205,21 @@ static DfcLoopbackStatus host_save(void* context, const char* path, bool force) 
     uint8_t* data;
     size_t length;
     const DfcFileInfo info = host->info;
-    const DfcLoadStatus status = dfc_card_host_encode(host, &data, &length);
-    if(status != DfcLoadOk) return status_of(status);
     char name[NAME_SIZE];
     strlcpy(name, link->name, sizeof(name));
-    // The text plugin needs the memory of the card, which starts over afterwards.
-    if(text) close_card(link);
+    // For text saves, detach the engine before loading the codec so the two
+    // plugins never sit in RAM together, then close the card and settle `data`
+    // before loading the text export plugin.
+    if(text) detach(link);
+    const DfcLoadStatus status = dfc_card_host_encode(host, &data, &length);
+    if(status != DfcLoadOk) {
+        if(text) (void)attach(link, name);
+        return status_of(status);
+    }
+    if(text) {
+        close_card(link);
+        data = dfc_settle(data, length);
+    }
     const bool saved = dfc_credential_storage_export(path, data, length);
     DfcLoopbackStatus result = DfcLoopbackOk;
     if(text) {
@@ -398,7 +403,7 @@ DfcLink* dfc_loopback_start(Dfc* dfc) {
     link->done = furi_semaphore_alloc(1, 0);
     link->output = furi_stream_buffer_alloc(OUTPUT_SIZE, 1);
     link->cycles = DWT->CYCCNT;
-    dfc_loopback_init(&link->loopback, &line_host, link, link->response, sizeof(link->response));
+    dfc_loopback_init(&link->loopback, &line_host, link, NULL, RESPONSE_SIZE);
     link->cli = furi_record_open(RECORD_CLI);
     // Parallel safe, because the app holds the loader while it runs. The shell's own
     // thread does, which leaves a card plugin the stack of another one.

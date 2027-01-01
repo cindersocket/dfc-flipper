@@ -10,6 +10,9 @@
 
 #if defined(DFC_TEXT_IMPORT_PLUGIN)
 
+// Fits the longest representable line: key + ": " + DFC_MAX_FILE_DATA hex pairs + LF.
+#define DFC_TEXT_WINDOW_MAX (DFC_TEXT_KEY_MAX + 2u + (DFC_MAX_FILE_DATA * 3u) + 1u)
+
 static DfcCardStatus parse_credential(
     DfcTextRead read,
     void* context,
@@ -19,17 +22,16 @@ static DfcCardStatus parse_credential(
     DfcTextError* error) {
     DfcCardStatus status = DfcCardOutOfMemory;
     DfcCredential* credential = dfc_try_alloc(sizeof(DfcCredential));
-    char* text = credential ? dfc_try_alloc(size) : NULL;
-    if(text) {
-        size_t got = 0;
-        size_t piece = 0;
-        bool ok = true;
-        while(ok && got < size && (ok = read(context, text + got, size - got, &piece)) && piece)
-            got += piece;
+    // Leave one byte of headroom when the file is shorter than the cap so a
+    // final line without trailing LF reaches EOF instead of looking overlong.
+    const size_t window_size = size < DFC_TEXT_WINDOW_MAX ? size + 1u :
+                                                            (size_t)DFC_TEXT_WINDOW_MAX;
+    char* window = credential ? dfc_try_alloc(window_size) : NULL;
+    if(window) {
         memset(credential, 0, sizeof(*credential));
-        status = ok ? dfc_card_status_of(dfc_text_parse(credential, text, got, error)) :
-                      DfcCardMalformed;
-        dfc_discard(text, size);
+        status = dfc_card_status_of(
+            dfc_text_parse_stream(credential, read, context, window, window_size, error));
+        dfc_discard(window, window_size);
     }
     if(status == DfcCardOk) status = dfc_card_status_of(dfc_der_encoded_size(credential, length));
     if(status == DfcCardOk && !(*data = dfc_try_alloc(*length))) status = DfcCardOutOfMemory;
