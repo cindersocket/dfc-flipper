@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,131 @@ class Pm3ProbeTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--overall must be 1000..60000", result.stderr)
+
+
+def _load_check_fap_elf():
+    path = ROOT / "tests/check_fap_elf.py"
+    spec = importlib.util.spec_from_file_location("check_fap_elf", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    spec.loader.exec_module(module)
+    return module
+
+
+def _build_minimal_arm_elf(
+    *,
+    sym_value: int,
+    sym_type: int,
+    rel_type: int,
+    fast_rel_bytes: bytes | None = None,
+) -> bytes:
+    """Construct a minimal 32-bit little-endian ARM ELF with .text, .code2, .rel.text."""
+    text = b"\x00\xf0\x00\xf8"  # placeholder Thumb BL
+    code2 = b"\x70\x47\x00\xbf"  # bx lr; nop
+    strtab = b"\x00target_fn\x00"
+    # Sym 0: null; Sym 1: target in section 2 (.code2)
+    symtab = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
+    symtab += struct.pack("<IIIBBH", 1, sym_value, 4, sym_type & 0x0F, 0, 2)
+    rel_text = struct.pack("<II", 0, (1 << 8) | (rel_type & 0xFF))
+
+    shstr_names = [b"", b".text", b".code2", b".strtab", b".symtab", b".rel.text", b".shstrtab"]
+    if fast_rel_bytes is not None:
+        shstr_names.append(b".fast.rel.text")
+    shstr = b""
+    name_offsets = []
+    for name in shstr_names:
+        name_offsets.append(len(shstr))
+        shstr += name + b"\x00"
+
+    payloads = [b"", text, code2, strtab, symtab, rel_text, shstr]
+    if fast_rel_bytes is not None:
+        payloads.append(fast_rel_bytes)
+
+    body = bytearray(52)  # ELF header placeholder
+    offsets = []
+    for data in payloads:
+        offsets.append(len(body))
+        body.extend(data)
+
+    shoff = len(body)
+    shdrs = [
+        (name_offsets[0], 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        (name_offsets[1], 1, 0x6, 0, offsets[1], len(text), 0, 0, 2, 0),
+        (name_offsets[2], 1, 0x6, 0, offsets[2], len(code2), 0, 0, 2, 0),
+        (name_offsets[3], 3, 0, 0, offsets[3], len(strtab), 0, 0, 1, 0),
+        (name_offsets[4], 2, 0, 0, offsets[4], len(symtab), 3, 2, 4, 16),
+        (name_offsets[5], 9, 0x40, 0, offsets[5], len(rel_text), 4, 1, 4, 8),
+        (name_offsets[6], 3, 0, 0, offsets[6], len(shstr), 0, 0, 1, 0),
+    ]
+    if fast_rel_bytes is not None:
+        shdrs.append(
+            (name_offsets[7], 1, 0, 0, offsets[7], len(fast_rel_bytes), 0, 0, 1, 0)
+        )
+    for sh in shdrs:
+        body.extend(struct.pack("<IIIIIIIIII", *sh))
+
+    ehdr = struct.pack(
+        "<16sHHIIIIIHHHHHH",
+        b"\x7fELF\x01\x01\x01" + b"\x00" * 9,
+        1,  # ET_REL
+        40,  # EM_ARM
+        1,
+        0,
+        0,
+        shoff,
+        0,
+        52,
+        0,
+        0,
+        40,
+        len(shdrs),
+        6,  # .shstrtab
+    )
+    body[:52] = ehdr
+    return bytes(body)
+
+
+class CheckFapElfTests(unittest.TestCase):
+    def test_accepts_odd_thumb_func_cross_section_call(self):
+        checker = _load_check_fap_elf()
+        with tempfile.TemporaryDirectory(prefix="dfc-elf-") as tmp:
+            artifact = Path(tmp) / "sample.fal"
+            artifact.write_bytes(
+                _build_minimal_arm_elf(sym_value=1, sym_type=2, rel_type=10)
+            )
+            summary, errors = checker.verify_elf(artifact, check_budgets=False)
+            self.assertEqual(errors, [])
+            self.assertEqual(summary.reloc_count, 1)
+            self.assertEqual(summary.code2_size, 4)
+
+    def test_rejects_stt_section_and_even_thumb_targets(self):
+        checker = _load_check_fap_elf()
+        with tempfile.TemporaryDirectory(prefix="dfc-elf-") as tmp:
+            sec_elf = Path(tmp) / "sec.fal"
+            sec_elf.write_bytes(_build_minimal_arm_elf(sym_value=0, sym_type=3, rel_type=10))
+            _, errors = checker.verify_elf(sec_elf, check_budgets=False)
+            self.assertTrue(any("STT_SECTION" in e for e in errors), errors)
+
+            even_elf = Path(tmp) / "even.fal"
+            even_elf.write_bytes(_build_minimal_arm_elf(sym_value=0, sym_type=2, rel_type=30))
+            _, errors = checker.verify_elf(even_elf, check_budgets=False)
+            self.assertTrue(any("even symbol" in e for e in errors), errors)
+
+            bad_type_elf = Path(tmp) / "badtype.fal"
+            bad_type_elf.write_bytes(_build_minimal_arm_elf(sym_value=1, sym_type=2, rel_type=99))
+            _, errors = checker.verify_elf(bad_type_elf, check_budgets=False)
+            self.assertTrue(any("unsupported relocation type 99" in e for e in errors), errors)
+
+            # Fast-rel encoding of an even local R_ARM_THM_CALL target.
+            fast_rel = struct.pack("<BIBIIIBBB", 1, 1, 0x80 | 10, 2, 0, 1, 0, 0, 0)
+            fast_elf = Path(tmp) / "fast.fal"
+            fast_elf.write_bytes(
+                _build_minimal_arm_elf(
+                    sym_value=1, sym_type=2, rel_type=10, fast_rel_bytes=fast_rel
+                )
+            )
+            _, errors = checker.verify_elf(fast_elf, check_budgets=False)
+            self.assertTrue(any("would emit ARM BLX" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

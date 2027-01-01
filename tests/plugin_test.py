@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from app_build import HOST, ROOT, apps, build, codec_of
@@ -21,6 +22,7 @@ BUILDS = ("desfire_ev1", "desfire", "desfire_full")
 # What decides how the memory of a card is laid out, apart from the features.
 LAYOUT = (
     "DFC_BUILD_PROFILE",
+    "DFC_ENABLE_KEY_SETS",
     "DFC_MAX_APPS",
     "DFC_MAX_FILES",
     "DFC_MAX_KEYS",
@@ -33,6 +35,24 @@ WUPA = "7 52"
 
 
 class BuildTests(unittest.TestCase):
+    @staticmethod
+    def _device_apps():
+        found = {}
+
+        def app(**fields):
+            found[fields["appid"]] = SimpleNamespace(**fields)
+
+        manifest = ROOT / "application.fam"
+        kinds = SimpleNamespace(EXTERNAL="external", PLUGIN="plugin")
+        names = {
+            "App": app,
+            "Lib": lambda **fields: SimpleNamespace(**fields),
+            "FlipperAppType": kinds,
+            "app_manifest_path": str(manifest),
+        }
+        exec(compile(manifest.read_text(), str(manifest), "exec"), names, {})
+        return found
+
     def test_every_app_uses_the_table_ciphers(self):
         # The computed S-boxes, the library's default, are too slow to answer a long
         # enciphered read in time.
@@ -42,6 +62,36 @@ class BuildTests(unittest.TestCase):
                     mode = f"TC_{cipher}_SBOX_MODE"
                     values = [value for key, value in app.cdefines if key == mode]
                     self.assertEqual(values, [f"{mode}_FAST"])
+
+    def test_device_manifest_enables_unity_and_optimizations(self):
+        device = self._device_apps()
+        self.assertLessEqual(device["dfc"].stack_size, 5 * 1024)
+
+        for name, app in device.items():
+            if name == "dfc":
+                continue
+            defines = dict(app.cdefines)
+            with self.subTest(plugin=name):
+                self.assertEqual(defines.get("TC_AES_WIDE_OPS"), "1")
+                self.assertEqual(defines.get("DFC_PORT_RANDOM_NO_RETRY"), "1")
+                core_lib = app.fap_private_libs[0]
+                self.assertEqual(len(core_lib.sources), 1)
+                self.assertTrue(core_lib.sources[0].startswith("ports/flipper/unity_"))
+                self.assertIn("-fwhole-program", core_lib.cflags)
+                if name.startswith("dfc_card_desfire"):
+                    self.assertEqual(defines.get("DFC_BYTEBUF_IN_UNITY"), "1")
+                if name.startswith("dfc_reader"):
+                    self.assertEqual(defines.get("DFC_ENABLE_EMULATOR"), "0")
+                    self.assertEqual(defines.get("DFC_ENABLE_READER"), "1")
+
+        for slim, full in (
+            ("dfc_text_import", "dfc_text_import_full"),
+            ("dfc_text_export", "dfc_text_export_full"),
+        ):
+            self.assertIn(slim, device)
+            self.assertIn(full, device)
+            self.assertEqual(dict(device[slim].cdefines).get("DFC_ENABLE_KEY_SETS"), "0")
+            self.assertNotEqual(dict(device[full].cdefines).get("DFC_ENABLE_KEY_SETS"), "0")
 
 
 class PluginTests(unittest.TestCase):
@@ -133,6 +183,34 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(exchange(session, b"\x60", 0)[0], 0xAF)
         self.assertIn("changed 0", session.close())
         self.assertEqual(changed.read_bytes(), card.read_bytes())
+
+    def test_full_text_plugins_round_trip_every_feature_card(self):
+        card = ROOT / "tests/fixtures/every-feature.dfcb"
+        exported = self.work / "every-feature.dfc"
+        reimported = self.work / "every-feature-roundtrip.dfcb"
+
+        slim_export = subprocess.run(
+            [self.work / "dfc_text_export", card, exported], capture_output=True, text=True
+        )
+        self.assertNotEqual(slim_export.returncode, 0)
+
+        full_export = subprocess.run(
+            [self.work / "dfc_text_export_full", card, exported], capture_output=True, text=True
+        )
+        self.assertEqual(full_export.returncode, 0, full_export.stderr)
+
+        slim_import = subprocess.run(
+            [self.work / "dfc_text_import", exported, reimported], capture_output=True, text=True
+        )
+        self.assertNotEqual(slim_import.returncode, 0)
+
+        full_import = subprocess.run(
+            [self.work / "dfc_text_import_full", exported, reimported],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(full_import.returncode, 0, full_import.stderr)
+        self.assertEqual(reimported.read_bytes(), card.read_bytes())
 
     def test_the_app_names_the_builds_of_the_manifest(self):
         catalog = (ROOT / "dfc_card_catalog.c").read_text()
