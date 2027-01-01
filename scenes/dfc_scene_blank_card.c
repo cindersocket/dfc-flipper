@@ -30,12 +30,16 @@ bool dfc_scene_blank_card_on_event(void* context, SceneManagerEvent event) {
     furi_string_reset(dfc_credential_storage_load_path());
     dfc->credential_name[0] = '\0';
     char path[96];
-    snprintf(
+    const int written = snprintf(
         path,
         sizeof(path),
         "%s/%s",
         STORAGE_APP_ASSETS_PATH_PREFIX,
         dfc_blank_cards[event.event].file);
+    if(written <= 0 || (size_t)written >= sizeof(path)) {
+        dfc_credential_storage_show_error("Card path too long");
+        return true;
+    }
     char message[64];
     if(dfc_load_card(dfc, path, message, sizeof(message))) {
         scene_manager_set_scene_state(dfc->scene_manager, DfcSceneSavedMenu, 0);

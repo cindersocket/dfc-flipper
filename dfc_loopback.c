@@ -284,8 +284,9 @@ static void host_write(void* context, const char* text, size_t length) {
 
 static uint8_t* host_buffer_get(void* context, size_t size) {
     DfcLink* link = context;
+    if(link->buffer) return NULL;
     link->buffer = dfc_try_alloc(size);
-    link->buffer_size = size;
+    link->buffer_size = link->buffer ? size : 0;
     return link->buffer;
 }
 

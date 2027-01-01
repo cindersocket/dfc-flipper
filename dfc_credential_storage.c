@@ -170,7 +170,7 @@ static DfcLoadStatus
 static bool write_text(File* file, uint8_t* data, size_t length) {
     DfcLoadStatus status = write_text_with(file, data, length, DFC_TEXT_EXPORT_PLUGIN_ID);
     if(status == DfcLoadUnsupportedFeature) {
-        if(!storage_file_seek(file, 0, true)) return false;
+        if(!storage_file_seek(file, 0, true) || !storage_file_truncate(file)) return false;
         const DfcLoadStatus full_status =
             write_text_with(file, data, length, DFC_TEXT_EXPORT_FULL_PLUGIN_NAME);
         if(full_status != DfcLoadPluginMissing) status = full_status;

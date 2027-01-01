@@ -365,6 +365,11 @@ bool storage_file_seek(File* file, uint32_t offset, bool from_start) {
     return !fails("file seek") &&
            fseek(file->stream, (long)offset, from_start ? SEEK_SET : SEEK_CUR) == 0;
 }
+bool storage_file_truncate(File* file) {
+    const long at = ftell(file->stream);
+    return !fails("file truncate") && at >= 0 && fflush(file->stream) == 0 &&
+           ftruncate(fileno(file->stream), at) == 0;
+}
 bool storage_file_sync(File* file) {
     return !fails("file sync") && fflush(file->stream) == 0;
 }

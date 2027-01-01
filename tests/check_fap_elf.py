@@ -57,6 +57,7 @@ MAX_EXEC_SECTION_BUDGETS = {
     "dfc_card_desfire_ev1.fal": 36 * 1024,
     "dfc_card_desfire.fal": 44 * 1024,
     "dfc_card_desfire_full.fal": 54 * 1024,
+    "dfc_reader_ev1.fal": 22 * 1024,
     "dfc_reader.fal": 26 * 1024,
     "dfc_reader_full.fal": 28 * 1024,
     "dfc_codec_desfire_ev1.fal": 16 * 1024,
@@ -200,7 +201,9 @@ def _parse_symbols(raw: bytes, sections: list[Section], symtab: Section) -> list
     return symbols
 
 
-def _verify_fast_rel(raw: bytes, sec: Section, target: Section, errors: list[str]) -> None:
+def _verify_fast_rel(
+    raw: bytes, sec: Section, target: Section, section_count: int, errors: list[str]
+) -> None:
     data = raw[sec.sh_offset : sec.sh_offset + sec.sh_size]
     if len(data) < 5:
         errors.append(f"{sec.name}: truncated fast-rel header")
@@ -226,6 +229,8 @@ def _verify_fast_rel(raw: bytes, sec: Section, target: Section, errors: list[str
                 return
             sec_idx, sec_val = struct.unpack_from("<II", data, pos)
             pos += 8
+            if sec_idx == 0 or sec_idx >= section_count:
+                errors.append(f"{sec.name}: local entry {idx} has out-of-range section {sec_idx}")
             if rel_type in THUMB_BRANCH_RELOCS and (sec_val & 1) == 0:
                 errors.append(
                     f"{sec.name}: local {SUPPORTED_RELOC_TYPES[rel_type]} targets even "
@@ -247,10 +252,16 @@ def _verify_fast_rel(raw: bytes, sec: Section, target: Section, errors: list[str
         for _ in range(offset_count):
             r_offset = data[pos] | (data[pos + 1] << 8) | (data[pos + 2] << 16)
             pos += 3
+            if rel_type in THUMB_BRANCH_RELOCS and (r_offset & 1) != 0:
+                errors.append(
+                    f"{sec.name}: unaligned Thumb branch offset 0x{r_offset:x} in {target.name}"
+                )
             if r_offset + 4 > target.sh_size:
                 errors.append(
                     f"{sec.name}: offset 0x{r_offset:x} exceeds {target.name} size 0x{target.sh_size:x}"
                 )
+    if pos != len(data):
+        errors.append(f"{sec.name}: {len(data) - pos} unexpected trailing bytes")
 
 
 def verify_elf(path: Path, check_budgets: bool = True) -> tuple[ElfSummary, list[str]]:
@@ -318,7 +329,7 @@ def verify_elf(path: Path, check_budgets: bool = True) -> tuple[ElfSummary, list
             if target is None:
                 errors.append(f"{sec.name}: target section '{target_name}' missing")
             elif target.sh_flags & SHF_ALLOC:
-                _verify_fast_rel(raw, sec, target, errors)
+                _verify_fast_rel(raw, sec, target, len(sections), errors)
 
     text_size = by_name[".text"].sh_size if ".text" in by_name else 0
     code2_size = by_name[".code2"].sh_size if ".code2" in by_name else 0

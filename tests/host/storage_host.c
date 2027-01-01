@@ -65,6 +65,10 @@ size_t storage_file_write(File* file, const void* data, size_t length) {
 bool storage_file_seek(File* file, uint32_t offset, bool from_start) {
     return fseek(file->handle, (long)offset, from_start ? SEEK_SET : SEEK_CUR) == 0;
 }
+bool storage_file_truncate(File* file) {
+    const long at = ftell(file->handle);
+    return at >= 0 && fflush(file->handle) == 0 && ftruncate(fileno(file->handle), at) == 0;
+}
 bool storage_file_sync(File* file) {
     return fflush(file->handle) == 0;
 }

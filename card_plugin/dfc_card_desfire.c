@@ -174,7 +174,7 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
 #if DFC_DEBUG_TIMING
     if(was_active) log_timing(card, data, length, reply, reply_length, prepared - started);
 #endif
-    if(reply_length) dfc_secure_wipe(reply, reply_length + 2);
+    dfc_secure_wipe(reply, sizeof(reply));
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
     if(was_active && dfc_iso_dep_is_deselect(data[0]) && card->notify)

@@ -29,6 +29,7 @@ bool storage_file_close(File* file);
 size_t storage_file_read(File* file, void* data, size_t length);
 size_t storage_file_write(File* file, const void* data, size_t length);
 bool storage_file_seek(File* file, uint32_t offset, bool from_start);
+bool storage_file_truncate(File* file);
 bool storage_file_sync(File* file);
 uint64_t storage_file_size(File* file);
 FS_Error storage_file_get_error(File* file);

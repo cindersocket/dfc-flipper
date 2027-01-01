@@ -154,6 +154,7 @@ def _load_check_fap_elf():
     spec = importlib.util.spec_from_file_location("check_fap_elf", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 

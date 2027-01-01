@@ -53,12 +53,10 @@ static bool run(Reader* reader, DfcReaderStatus begun) {
     size_t answer_length = 0;
     // Lives on the 8 KB NfcWorker stack rather than Reader heap.
     uint8_t frame[FRAME_MAX];
-    size_t max_written = 0;
     while(status == DfcReaderOk || status == DfcReaderPending) {
         size_t length = 0;
         status =
             dfc_reader_step(&reader->exchange, answer, answer_length, frame, FRAME_MAX, &length);
-        if(length > max_written) max_written = length;
         if(status != DfcReaderPending) break;
         bit_buffer_copy_bytes(reader->tx, frame, length);
         bit_buffer_reset(reader->rx);
@@ -66,13 +64,13 @@ static bool run(Reader* reader, DfcReaderStatus begun) {
             iso14443_4a_poller_send_block(reader->poller, reader->tx, reader->rx);
         if(error != Iso14443_4aErrorNone) {
             FURI_LOG_W(TAG, "no answer, error %d", error);
-            if(max_written) dfc_secure_wipe(frame, max_written);
+            dfc_secure_wipe(frame, sizeof(frame));
             return false;
         }
         answer = bit_buffer_get_data(reader->rx);
         answer_length = bit_buffer_get_size_bytes(reader->rx);
     }
-    if(max_written) dfc_secure_wipe(frame, max_written);
+    dfc_secure_wipe(frame, sizeof(frame));
     if(status != DfcReaderOk)
         FURI_LOG_W(
             TAG,
