@@ -10,9 +10,11 @@
 #include <string.h>
 
 #include <furi.h>
+#include <furi/core/memmgr.h>
 
 DfcByteBuf* dfc_bytebuf_alloc(size_t max_size) {
-    if(max_size > DFC_BYTEBUF_MAX) return NULL;
+    if(max_size > DFC_BYTEBUF_MAX || sizeof(DfcByteBuf) > memmgr_heap_get_max_free_block())
+        return NULL;
     DfcByteBuf* buffer = malloc(sizeof(DfcByteBuf));
     if(buffer) memset(buffer, 0, sizeof(DfcByteBuf));
     return buffer;
@@ -22,6 +24,7 @@ void dfc_bytebuf_free(DfcByteBuf* b) {
     free(b);
 }
 
+#if !defined(DFC_BYTEBUF_IN_UNITY) || !DFC_BYTEBUF_IN_UNITY
 void dfc_bytebuf_reset(DfcByteBuf* b) {
     b->size_bytes = 0;
 #ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
@@ -67,4 +70,5 @@ uint8_t dfc_bytebuf_get_byte(const DfcByteBuf* b, size_t index) {
 bool dfc_bytebuf_overflowed(const DfcByteBuf* b) {
     return b && b->overflowed;
 }
+#endif
 #endif

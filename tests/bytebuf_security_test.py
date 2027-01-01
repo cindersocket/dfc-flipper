@@ -16,8 +16,18 @@ HARNESS = r"""
 
 #include "dfc_bytebuf.h"
 
+static size_t fake_max_free_block = SIZE_MAX;
+
+size_t memmgr_heap_get_max_free_block(void) {
+    return fake_max_free_block;
+}
+
 int main(void) {
     assert(dfc_bytebuf_alloc(DFC_BYTEBUF_MAX + 1u) == NULL);
+
+    fake_max_free_block = sizeof(DfcByteBuf) - 1u;
+    assert(dfc_bytebuf_alloc(DFC_BYTEBUF_MAX) == NULL);
+    fake_max_free_block = SIZE_MAX;
 
     DfcByteBuf* buffer = dfc_bytebuf_alloc(DFC_BYTEBUF_MAX);
     assert(buffer != NULL);
@@ -50,6 +60,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         temp = Path(temporary)
         (temp / "furi.h").write_text("#include <stdlib.h>\n")
+        memmgr_dir = temp / "furi/core"
+        memmgr_dir.mkdir(parents=True, exist_ok=True)
+        (memmgr_dir / "memmgr.h").write_text(
+            "#include <stddef.h>\nsize_t memmgr_heap_get_max_free_block(void);\n"
+        )
         harness = temp / "bytebuf_harness.c"
         harness.write_text(HARNESS)
         executable = temp / "bytebuf_harness"
