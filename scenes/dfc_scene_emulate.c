@@ -11,8 +11,8 @@ void dfc_scene_emulate_on_enter(void* context) {
     popup_set_icon(popup, 0, 3, &I_RFIDDolphinSend_97x61);
 
     dfc_log_memory("before emulation");
-    dfc_radio_take(dfc);
-    if(dfc_card_host_start(&dfc->card, dfc->nfc, dfc_card_notify, dfc) != DfcLoadOk) {
+    if(!dfc_radio_take(dfc) ||
+       dfc_card_host_start(&dfc->card, dfc->nfc, dfc_card_notify, dfc) != DfcLoadOk) {
         dfc_radio_leave(dfc);
         popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
         popup_set_text(popup, "Could not start\nemulation", 64, 42, AlignCenter, AlignTop);

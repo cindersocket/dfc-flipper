@@ -15,7 +15,7 @@ void dfc_scene_save_name_on_enter(void* context) {
     Dfc* dfc = context;
 
     // Setup view
-    TextInput* text_input = dfc->text_input;
+    TextInput* text_input = dfc_text_input_take(dfc);
     bool dev_name_empty = false;
     if(dfc->credential_name[0] == '\0') {
         name_generator_make_auto(dfc->text_store, sizeof(dfc->text_store), DFC_APP_FILE_PREFIX);
@@ -47,6 +47,14 @@ void dfc_scene_save_name_on_enter(void* context) {
     furi_string_free(folder_path);
 }
 
+static void dfc_scene_save_name_release_input(Dfc* dfc) {
+    if(!dfc->text_input) return;
+    void* validator_context = text_input_get_validator_callback_context(dfc->text_input);
+    text_input_set_validator(dfc->text_input, NULL, NULL);
+    validator_is_file_free(validator_context);
+    dfc_text_input_leave(dfc);
+}
+
 bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
     Dfc* dfc = context;
     bool consumed = false;
@@ -54,6 +62,12 @@ bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventTextInputDone) {
             strlcpy(dfc->credential_name, dfc->text_store, sizeof(dfc->credential_name));
+            // Free TextInput and ValidatorIsFile before dfc_save_card() loads
+            // the codec and text-export plugins.
+            popup_reset(dfc->popup);
+            popup_set_header(dfc->popup, "Saving...", 64, 32, AlignCenter, AlignCenter);
+            view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+            dfc_scene_save_name_release_input(dfc);
             if(dfc_save_card(dfc, dfc->text_store)) {
                 scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveSuccess);
                 consumed = true;
@@ -69,9 +83,6 @@ void dfc_scene_save_name_on_exit(void* context) {
     Dfc* dfc = context;
 
     // Clear view
-    void* validator_context = text_input_get_validator_callback_context(dfc->text_input);
-    text_input_set_validator(dfc->text_input, NULL, NULL);
-    validator_is_file_free(validator_context);
-
-    text_input_reset(dfc->text_input);
+    dfc_scene_save_name_release_input(dfc);
+    popup_reset(dfc->popup);
 }

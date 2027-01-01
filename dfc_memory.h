@@ -1,6 +1,7 @@
 /* Memory for keys and card data, used by the app and its plugins. */
 #pragma once
 
+#include <stdint.h>
 #include <string.h>
 
 #include <furi.h>
@@ -26,6 +27,10 @@ static inline void dfc_discard(void* data, size_t size) {
 static inline void* dfc_settle(void* data, size_t size) {
     void* moved = data ? dfc_try_alloc(size) : NULL;
     if(!moved) return data;
+    if((uintptr_t)moved >= (uintptr_t)data) {
+        free(moved);
+        return data;
+    }
     memcpy(moved, data, size);
     dfc_discard(data, size);
     return moved;

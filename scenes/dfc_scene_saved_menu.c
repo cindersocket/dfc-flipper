@@ -17,7 +17,7 @@ void dfc_scene_saved_menu_submenu_callback(void* context, uint32_t index) {
 
 void dfc_scene_saved_menu_on_enter(void* context) {
     Dfc* dfc = context;
-    Submenu* submenu = dfc->submenu;
+    Submenu* submenu = dfc_submenu_take(dfc);
     const bool has_file = !furi_string_empty(dfc_credential_storage_load_path());
 
     submenu_add_item(
@@ -77,7 +77,5 @@ bool dfc_scene_saved_menu_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_saved_menu_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    submenu_reset(dfc->submenu);
+    dfc_submenu_leave(context);
 }

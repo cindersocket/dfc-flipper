@@ -32,6 +32,8 @@ typedef struct {
 
 typedef NfcCommand (*NfcEventCallback)(NfcEvent event, void* context);
 
+Nfc* nfc_alloc(void);
+void nfc_free(Nfc* nfc);
 void nfc_config(Nfc* nfc, NfcMode mode, NfcTech tech);
 void nfc_set_fdt_listen_fc(Nfc* nfc, uint32_t fdt);
 void nfc_start(Nfc* nfc, NfcEventCallback callback, void* context);

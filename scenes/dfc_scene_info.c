@@ -14,7 +14,7 @@ void dfc_scene_info_widget_callback(GuiButtonType result, InputType type, void* 
 
 void dfc_scene_info_on_enter(void* context) {
     Dfc* dfc = context;
-    Widget* widget = dfc->widget;
+    Widget* widget = dfc_widget_take(dfc);
     const DfcCardDescription* card = &dfc->card.description;
     widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Info");
     widget_add_string_element(widget, 64, 20, AlignCenter, AlignCenter, FontSecondary, card->uid);
@@ -41,8 +41,5 @@ bool dfc_scene_info_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_info_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    // Clear view
-    widget_reset(dfc->widget);
+    dfc_widget_leave(context);
 }

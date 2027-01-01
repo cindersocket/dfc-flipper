@@ -13,6 +13,9 @@ static void format_into(FuriString* string, size_t at, const char* format, va_li
 FuriString* furi_string_alloc(void) {
     return calloc(1, sizeof(FuriString));
 }
+void furi_string_reserve(FuriString* string, size_t size) {
+    assert(string && size < sizeof(string->text));
+}
 void furi_string_set_str(FuriString* string, const char* text) {
     assert(strlen(text) < sizeof(string->text));
     memmove(string->text, text, strlen(text) + 1);

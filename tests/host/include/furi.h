@@ -23,6 +23,7 @@ void furi_record_close(const char* name);
 
 typedef struct FuriString FuriString;
 FuriString* furi_string_alloc(void);
+void furi_string_reserve(FuriString* string, size_t size);
 FuriString* furi_string_alloc_set_str(const char* text);
 FuriString* furi_string_alloc_printf(const char* format, ...);
 void furi_string_free(FuriString* string);

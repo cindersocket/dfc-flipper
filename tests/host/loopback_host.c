@@ -45,6 +45,12 @@ static unsigned semaphore;
 size_t memmgr_get_free_heap(void) {
     return 100000;
 }
+Nfc* nfc_alloc(void) {
+    return NULL;
+}
+void nfc_free(Nfc* nfc) {
+    UNUSED(nfc);
+}
 uint32_t furi_hal_cortex_instructions_per_microsecond(void) {
     return 64;
 }

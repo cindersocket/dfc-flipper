@@ -10,16 +10,16 @@ void dfc_scene_delete_widget_callback(GuiButtonType result, InputType type, void
 
 void dfc_scene_delete_on_enter(void* context) {
     Dfc* dfc = context;
+    Widget* widget = dfc_widget_take(dfc);
 
     // Setup Custom Widget view
     char temp_str[141];
     snprintf(temp_str, sizeof(temp_str), "\e#Delete %s?\e#", dfc->credential_name);
-    widget_add_text_box_element(
-        dfc->widget, 0, 0, 128, 23, AlignCenter, AlignCenter, temp_str, false);
+    widget_add_text_box_element(widget, 0, 0, 128, 23, AlignCenter, AlignCenter, temp_str, false);
     widget_add_button_element(
-        dfc->widget, GuiButtonTypeLeft, "Back", dfc_scene_delete_widget_callback, dfc);
+        widget, GuiButtonTypeLeft, "Back", dfc_scene_delete_widget_callback, dfc);
     widget_add_button_element(
-        dfc->widget, GuiButtonTypeRight, "Delete", dfc_scene_delete_widget_callback, dfc);
+        widget, GuiButtonTypeRight, "Delete", dfc_scene_delete_widget_callback, dfc);
 
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
 }
@@ -45,7 +45,5 @@ bool dfc_scene_delete_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_delete_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    widget_reset(dfc->widget);
+    dfc_widget_leave(context);
 }

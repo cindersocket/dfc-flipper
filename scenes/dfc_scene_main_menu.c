@@ -15,7 +15,7 @@ void dfc_scene_main_menu_submenu_callback(void* context, uint32_t index) {
 
 void dfc_scene_main_menu_on_enter(void* context) {
     Dfc* dfc = context;
-    Submenu* submenu = dfc->submenu;
+    Submenu* submenu = dfc_submenu_take(dfc);
     submenu_reset(submenu);
 
     submenu_add_item(
@@ -62,7 +62,5 @@ bool dfc_scene_main_menu_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_main_menu_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    submenu_reset(dfc->submenu);
+    dfc_submenu_leave(context);
 }

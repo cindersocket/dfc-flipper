@@ -14,7 +14,7 @@ void dfc_scene_read_success_widget_callback(GuiButtonType result, InputType type
 
 void dfc_scene_read_success_on_enter(void* context) {
     Dfc* dfc = context;
-    Widget* widget = dfc->widget;
+    Widget* widget = dfc_widget_take(dfc);
 
     dolphin_deed(DolphinDeedNfcReadSuccess);
 
@@ -56,8 +56,5 @@ bool dfc_scene_read_success_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_read_success_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    // Clear view
-    widget_reset(dfc->widget);
+    dfc_widget_leave(context);
 }

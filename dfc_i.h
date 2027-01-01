@@ -9,7 +9,6 @@
 
 #include <gui/modules/submenu.h>
 #include <gui/modules/popup.h>
-#include <gui/modules/loading.h>
 #include <gui/modules/text_input.h>
 #include <gui/modules/widget.h>
 #include <gui/modules/file_browser.h>
@@ -52,19 +51,14 @@ enum DfcCustomEvent {
 };
 
 typedef struct {
-    bool is_debug_enabled;
     ViewDispatcher* view_dispatcher;
     Gui* gui;
     NotificationApp* notifications;
     SceneManager* scene_manager;
 
-    char text_store[DFC_FILE_NAME_MAX_LENGTH + 1];
-    char credential_name[DFC_FILE_NAME_MAX_LENGTH + 1];
-
-    // Common Views
+    // Views (only Popup is kept permanently; the rest are allocated per scene)
     Submenu* submenu;
     Popup* popup;
-    Loading* loading;
     TextInput* text_input;
     Widget* widget;
     FileBrowser* file_browser; // Only while the list of files is shown
@@ -72,19 +66,21 @@ typedef struct {
     Nfc* nfc; // Only while a scene uses the radio
     DfcCardHost card;
 
-    // A host-driven hardware test owns the fixture lifecycle. Mutations must
-    // remain in memory so a test can never overwrite its source fixture.
-    bool hardware_test_mode;
-
 #if DFC_ENABLE_LOOPBACK
     struct DfcLink* link; // Set in loopback mode only
 #endif
+
+    char text_store[DFC_FILE_NAME_MAX_LENGTH + 1];
+    char credential_name[DFC_FILE_NAME_MAX_LENGTH + 1];
+
+    // A host-driven hardware test owns the fixture lifecycle. Mutations must
+    // remain in memory so a test can never overwrite its source fixture.
+    bool hardware_test_mode;
 } Dfc;
 
 typedef enum {
     DfcViewMenu,
     DfcViewPopup,
-    DfcViewLoading,
     DfcViewTextInput,
     DfcViewWidget,
     DfcViewFileBrowser,
@@ -98,8 +94,6 @@ void dfc_blink_start(Dfc* dfc);
 
 void dfc_blink_stop(Dfc* dfc);
 
-void dfc_show_loading_popup(void* context, bool show);
-
 void dfc_log_memory(const char* stage);
 
 // Loads a file and opens its card. On failure `message`, when given, receives the
@@ -110,10 +104,19 @@ bool dfc_load_card(Dfc* dfc, const char* path, char* message, size_t message_siz
 // stays open when that fails.
 bool dfc_save_card(Dfc* dfc, const char* name);
 
-// The radio's worker costs memory that opening a card needs, so a scene takes it
-// for as long as it is on air. Leaving stops the card first.
-void dfc_radio_take(Dfc* dfc);
+// Allocates the radio worker before loading a plugin (keeping heap order LIFO)
+// and frees it after the plugin unloads.
+bool dfc_radio_take(Dfc* dfc);
 void dfc_radio_leave(Dfc* dfc);
+
+// Submenu, Widget and TextInput are kept only while a scene uses them, leaving
+// heap for plugins and card memory.
+Submenu* dfc_submenu_take(Dfc* dfc);
+void dfc_submenu_leave(Dfc* dfc);
+Widget* dfc_widget_take(Dfc* dfc);
+void dfc_widget_leave(Dfc* dfc);
+TextInput* dfc_text_input_take(Dfc* dfc);
+void dfc_text_input_leave(Dfc* dfc);
 
 // For DfcCardNotify, with a Dfc as the context.
 void dfc_card_notify(void* context, DfcCardEvent event);

@@ -13,8 +13,8 @@ void dfc_scene_read_on_enter(void* context) {
     popup_set_icon(popup, 0, 3, &I_RFIDDolphinReceive_97x61);
 
     // The open card says which application to read and holds its keys.
-    dfc_radio_take(dfc);
-    if(dfc_card_host_read(&dfc->card, dfc->nfc, dfc_card_notify, dfc) != DfcLoadOk) {
+    if(!dfc_radio_take(dfc) ||
+       dfc_card_host_read(&dfc->card, dfc->nfc, dfc_card_notify, dfc) != DfcLoadOk) {
         dfc_radio_leave(dfc);
         popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
         popup_set_text(popup, "Could not start\nreader", 64, 42, AlignCenter, AlignTop);

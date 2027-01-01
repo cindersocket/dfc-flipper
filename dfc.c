@@ -15,14 +15,15 @@ static void dfc_hardware_profile_write(const Dfc* dfc) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(storage);
     if(storage_file_open(file, DFC_HARDWARE_PROFILE_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
-        char row[512];
-        int length = snprintf(
-            row,
-            sizeof(row),
+        static const char header[] =
             "cycles_per_us,read_prepare_count,read_prepare_total,read_prepare_max,"
             "read_send_count,read_send_total,read_send_max,continuation_prepare_count,"
             "continuation_prepare_total,continuation_prepare_max,continuation_send_count,"
-            "continuation_send_total,continuation_send_max\n"
+            "continuation_send_total,continuation_send_max\n";
+        char row[160];
+        int length = snprintf(
+            row,
+            sizeof(row),
             "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
             (unsigned long)furi_hal_cortex_instructions_per_microsecond(),
             (unsigned long)timings[DfcTimingReadPrepare].count,
@@ -38,6 +39,7 @@ static void dfc_hardware_profile_write(const Dfc* dfc) {
             (unsigned long)timings[DfcTimingContinuationSend].total_cycles,
             (unsigned long)timings[DfcTimingContinuationSend].max_cycles);
         if(length > 0 && (size_t)length < sizeof(row)) {
+            storage_file_write(file, header, sizeof(header) - 1);
             storage_file_write(file, row, (size_t)length);
         }
     }
@@ -108,8 +110,10 @@ bool dfc_save_card(Dfc* dfc, const char* name) {
         dfc_credential_storage_show_error(message);
         return false;
     }
-    // The text plugin needs the memory of the card.
+    // The text plugin needs the memory of the card. Close the card first, then
+    // settle `data` into the vacated lower gap so the text plugin gets one large block.
     dfc_card_host_close(&dfc->card);
+    data = dfc_settle(data, length);
     const bool saved = name ? dfc_credential_storage_save_as(name, data, length) :
                               dfc_credential_storage_save_loaded(data, length);
     if(saved) {
@@ -121,14 +125,65 @@ bool dfc_save_card(Dfc* dfc, const char* name) {
     return saved;
 }
 
-void dfc_radio_take(Dfc* dfc) {
-    if(!dfc->nfc) dfc->nfc = nfc_alloc();
+bool dfc_radio_take(Dfc* dfc) {
+    if(dfc->nfc) return true;
+    if(memmgr_heap_get_max_free_block() < 10u * 1024u) return false;
+    dfc->nfc = nfc_alloc();
+    return dfc->nfc != NULL;
 }
 
 void dfc_radio_leave(Dfc* dfc) {
     dfc_card_host_stop(&dfc->card);
     if(dfc->nfc) nfc_free(dfc->nfc);
     dfc->nfc = NULL;
+}
+
+Submenu* dfc_submenu_take(Dfc* dfc) {
+    if(!dfc->submenu) {
+        dfc->submenu = submenu_alloc();
+        view_dispatcher_add_view(
+            dfc->view_dispatcher, DfcViewMenu, submenu_get_view(dfc->submenu));
+    }
+    return dfc->submenu;
+}
+
+void dfc_submenu_leave(Dfc* dfc) {
+    if(!dfc->submenu) return;
+    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewMenu);
+    submenu_free(dfc->submenu);
+    dfc->submenu = NULL;
+}
+
+Widget* dfc_widget_take(Dfc* dfc) {
+    if(!dfc->widget) {
+        dfc->widget = widget_alloc();
+        view_dispatcher_add_view(
+            dfc->view_dispatcher, DfcViewWidget, widget_get_view(dfc->widget));
+    }
+    return dfc->widget;
+}
+
+void dfc_widget_leave(Dfc* dfc) {
+    if(!dfc->widget) return;
+    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
+    widget_free(dfc->widget);
+    dfc->widget = NULL;
+}
+
+TextInput* dfc_text_input_take(Dfc* dfc) {
+    if(!dfc->text_input) {
+        dfc->text_input = text_input_alloc();
+        view_dispatcher_add_view(
+            dfc->view_dispatcher, DfcViewTextInput, text_input_get_view(dfc->text_input));
+    }
+    return dfc->text_input;
+}
+
+void dfc_text_input_leave(Dfc* dfc) {
+    if(!dfc->text_input) return;
+    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextInput);
+    text_input_free(dfc->text_input);
+    dfc->text_input = NULL;
 }
 
 void dfc_card_notify(void* context, DfcCardEvent event) {
@@ -153,27 +208,28 @@ bool dfc_custom_event_callback(void* context, uint32_t event) {
         return true;
     }
 #endif
-    return scene_manager_handle_custom_event(dfc->scene_manager, event);
+    return dfc->scene_manager ? scene_manager_handle_custom_event(dfc->scene_manager, event) :
+                                false;
 }
 
 bool dfc_back_event_callback(void* context) {
     furi_assert(context);
     Dfc* dfc = context;
-    return scene_manager_handle_back_event(dfc->scene_manager);
+    return dfc->scene_manager ? scene_manager_handle_back_event(dfc->scene_manager) : false;
 }
 
 void dfc_tick_event_callback(void* context) {
     furi_assert(context);
     Dfc* dfc = context;
-    scene_manager_handle_tick_event(dfc->scene_manager);
+    if(dfc->scene_manager) scene_manager_handle_tick_event(dfc->scene_manager);
 }
 
-Dfc* dfc_alloc() {
+Dfc* dfc_alloc(bool loopback) {
     Dfc* dfc = malloc(sizeof(Dfc));
     memset(dfc, 0, sizeof(Dfc));
 
     dfc->view_dispatcher = view_dispatcher_alloc();
-    dfc->scene_manager = scene_manager_alloc(&dfc_scene_handlers, dfc);
+    if(!loopback) dfc->scene_manager = scene_manager_alloc(&dfc_scene_handlers, dfc);
     view_dispatcher_set_event_callback_context(dfc->view_dispatcher, dfc);
     view_dispatcher_set_custom_event_callback(dfc->view_dispatcher, dfc_custom_event_callback);
     view_dispatcher_set_navigation_event_callback(dfc->view_dispatcher, dfc_back_event_callback);
@@ -186,26 +242,9 @@ Dfc* dfc_alloc() {
     // Open Notification record
     dfc->notifications = furi_record_open(RECORD_NOTIFICATION);
 
-    // Submenu
-    dfc->submenu = submenu_alloc();
-    view_dispatcher_add_view(dfc->view_dispatcher, DfcViewMenu, submenu_get_view(dfc->submenu));
-
-    // Popup
+    // Popup (only permanent view; Submenu, TextInput, Widget and FileBrowser are lazy)
     dfc->popup = popup_alloc();
     view_dispatcher_add_view(dfc->view_dispatcher, DfcViewPopup, popup_get_view(dfc->popup));
-
-    // Loading
-    dfc->loading = loading_alloc();
-    view_dispatcher_add_view(dfc->view_dispatcher, DfcViewLoading, loading_get_view(dfc->loading));
-
-    // Text Input
-    dfc->text_input = text_input_alloc();
-    view_dispatcher_add_view(
-        dfc->view_dispatcher, DfcViewTextInput, text_input_get_view(dfc->text_input));
-
-    // Custom Widget
-    dfc->widget = widget_alloc();
-    view_dispatcher_add_view(dfc->view_dispatcher, DfcViewWidget, widget_get_view(dfc->widget));
 
     dfc_credential_storage_init();
 
@@ -217,30 +256,19 @@ void dfc_free(Dfc* dfc) {
 
     // The loader can close the app in any scene, and only leaving the scene stops
     // what it started.
-    scene_manager_stop(dfc->scene_manager);
-    dfc_card_host_stop(&dfc->card);
+    if(dfc->scene_manager) scene_manager_stop(dfc->scene_manager);
+    dfc_radio_leave(dfc);
     dfc_hardware_profile_write(dfc);
     dfc_card_host_close(&dfc->card);
 
-    // Submenu
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewMenu);
-    submenu_free(dfc->submenu);
+    // Lazy views
+    dfc_submenu_leave(dfc);
+    dfc_text_input_leave(dfc);
+    dfc_widget_leave(dfc);
 
     // Popup
     view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewPopup);
     popup_free(dfc->popup);
-
-    // Loading
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewLoading);
-    loading_free(dfc->loading);
-
-    // TextInput
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextInput);
-    text_input_free(dfc->text_input);
-
-    // Custom Widget
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
-    widget_free(dfc->widget);
 
     if(dfc->file_browser) {
         file_browser_stop(dfc->file_browser);
@@ -252,7 +280,7 @@ void dfc_free(Dfc* dfc) {
     view_dispatcher_free(dfc->view_dispatcher);
 
     // Scene Manager
-    scene_manager_free(dfc->scene_manager);
+    if(dfc->scene_manager) scene_manager_free(dfc->scene_manager);
 
     // GUI
     furi_record_close(RECORD_GUI);
@@ -295,28 +323,19 @@ void dfc_blink_stop(Dfc* dfc) {
     notification_message(dfc->notifications, &dfc_sequence_blink_stop);
 }
 
-void dfc_show_loading_popup(void* context, bool show) {
-    Dfc* dfc = context;
-
-    if(show) {
-        // Raise timer priority so that animations can play
-        furi_timer_set_thread_priority(FuriTimerThreadPriorityElevated);
-        view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewLoading);
-    } else {
-        // Restore default timer priority
-        furi_timer_set_thread_priority(FuriTimerThreadPriorityNormal);
-    }
-}
-
 int32_t dfc_app(void* p) {
     const char* args = p;
+    bool loopback = false;
+#if DFC_ENABLE_LOOPBACK
+    loopback = args && strcmp(args, DFC_LOOPBACK_ARGUMENT) == 0;
+#endif
     dfc_log_memory("before app alloc");
-    Dfc* dfc = dfc_alloc();
+    Dfc* dfc = dfc_alloc(loopback);
     dfc_log_memory("after app alloc");
 
 #if DFC_ENABLE_LOOPBACK
     // No scene and no radio: the card is driven over the CLI and back leaves the app.
-    if(args && strcmp(args, DFC_LOOPBACK_ARGUMENT) == 0) {
+    if(loopback) {
         popup_set_header(dfc->popup, "Loopback", 64, 20, AlignCenter, AlignTop);
         popup_set_text(dfc->popup, "CLI command: dfc", 64, 40, AlignCenter, AlignTop);
         view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);

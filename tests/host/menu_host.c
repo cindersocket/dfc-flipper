@@ -64,6 +64,12 @@ uint32_t scene_manager_get_scene_state(const SceneManager* manager, uint32_t sce
 
 // --------------------------------------------------------------------- app ---
 
+Submenu* dfc_submenu_take(Dfc* dfc) {
+    return dfc->submenu;
+}
+void dfc_submenu_leave(Dfc* dfc) {
+    submenu_reset(dfc->submenu);
+}
 FuriString* dfc_credential_storage_load_path(void) {
     return path;
 }

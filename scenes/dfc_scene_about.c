@@ -24,20 +24,19 @@
 
 void dfc_scene_about_on_enter(void* context) {
     Dfc* dfc = context;
-
-    widget_reset(dfc->widget);
+    Widget* widget = dfc_widget_take(dfc);
 
     // Title across the top.
     widget_add_string_element(
-        dfc->widget, 64, 1, AlignCenter, AlignTop, FontPrimary, "DFC " DFC_VERSION);
+        widget, 64, 1, AlignCenter, AlignTop, FontPrimary, "DFC " DFC_VERSION);
 
     // QR code to the repository on the left, so the link can be opened by
     // scanning instead of reading the URL.
-    widget_add_icon_element(dfc->widget, 0, 16, &I_RepoQr);
+    widget_add_icon_element(widget, 0, 16, &I_RepoQr);
 
     // URL and the full trademark notice to the right of the QR, scrollable so
     // the whole original text is kept rather than truncated to fit.
-    widget_add_text_scroll_element(dfc->widget, 36, 14, 92, 50, DFC_ABOUT_SCROLL_TEXT);
+    widget_add_text_scroll_element(widget, 36, 14, 92, 50, DFC_ABOUT_SCROLL_TEXT);
 
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
 }
@@ -53,6 +52,5 @@ bool dfc_scene_about_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_about_on_exit(void* context) {
-    Dfc* dfc = context;
-    widget_reset(dfc->widget);
+    dfc_widget_leave(context);
 }
