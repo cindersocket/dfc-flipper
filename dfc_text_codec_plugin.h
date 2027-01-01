@@ -6,6 +6,8 @@
 
 #define DFC_TEXT_IMPORT_PLUGIN_ID         "dfc_text_import"
 #define DFC_TEXT_EXPORT_PLUGIN_ID         "dfc_text_export"
+#define DFC_TEXT_IMPORT_FULL_PLUGIN_NAME  "dfc_text_import_full"
+#define DFC_TEXT_EXPORT_FULL_PLUGIN_NAME  "dfc_text_export_full"
 #define DFC_TEXT_CODEC_PLUGIN_API_VERSION 5
 
 // Gives the next octets, up to `capacity`, and zero at the end.

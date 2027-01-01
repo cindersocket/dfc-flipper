@@ -13,11 +13,12 @@
 
 #define DFC_TEMPORARY_EXTENSION ".tmp"
 
-// A text is held in memory as a whole.
-#define DFC_CREDENTIAL_MAX_SIZE (16u * 1024u)
+// A binary file is held in memory as a whole; text is streamed line-by-line.
+#define DFC_CREDENTIAL_MAX_SIZE      (16u * 1024u)
+#define DFC_TEXT_CREDENTIAL_MAX_SIZE (64u * 1024u)
 // The first lines of a text file say what it is, but comments may come before.
-#define DFC_PROBE_SIZE          512u
-#define DFC_PROBE_MAX_SIZE      (8u * 1024u)
+#define DFC_PROBE_SIZE               512u
+#define DFC_PROBE_MAX_SIZE           (8u * 1024u)
 
 // One application, one filesystem.
 static struct {
@@ -41,6 +42,7 @@ bool dfc_credential_storage_last_save_was_binary(void) {
 
 void dfc_credential_storage_init(void) {
     store.load_path = furi_string_alloc();
+    furi_string_reserve(store.load_path, 128);
     store.storage = furi_record_open(RECORD_STORAGE);
     store.dialogs = furi_record_open(RECORD_DIALOGS);
 }
@@ -88,20 +90,36 @@ static bool read_text(void* context, char* out, size_t capacity, size_t* length)
     return storage_file_get_error(file) == FSE_OK;
 }
 
-static DfcLoadStatus import_text(File* file, size_t size, uint8_t** data, size_t* length) {
-    if(size > DFC_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+static DfcLoadStatus import_text_with(
+    File* file,
+    size_t size,
+    const char* plugin_name,
+    uint8_t** data,
+    size_t* length) {
     DfcPlugin plugin;
     DfcLoadStatus status = dfc_plugin_open(
-        &plugin,
-        DFC_TEXT_IMPORT_PLUGIN_ID,
-        DFC_TEXT_IMPORT_PLUGIN_ID,
-        DFC_TEXT_CODEC_PLUGIN_API_VERSION);
+        &plugin, plugin_name, DFC_TEXT_IMPORT_PLUGIN_ID, DFC_TEXT_CODEC_PLUGIN_API_VERSION);
     if(status != DfcLoadOk) return status;
     const DfcTextCodecPlugin* codec = plugin.api;
     DfcTextProblem problem = {0};
     status = dfc_load_status_of_card(codec->parse(read_text, file, size, data, length, &problem));
     if(status != DfcLoadOk) FURI_LOG_E(TAG, "line %u: %s", problem.line, problem.message);
     dfc_plugin_close(&plugin);
+    // Settled after the import plugin is gone so it does not strand behind it
+    // and split the heap before the card codec loads.
+    if(status == DfcLoadOk) *data = dfc_settle(*data, *length);
+    return status;
+}
+
+static DfcLoadStatus import_text(File* file, size_t size, uint8_t** data, size_t* length) {
+    if(size > DFC_TEXT_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+    DfcLoadStatus status = import_text_with(file, size, DFC_TEXT_IMPORT_PLUGIN_ID, data, length);
+    if(status == DfcLoadUnsupportedFeature) {
+        if(!storage_file_seek(file, 0, true)) return DfcLoadOpenFailed;
+        const DfcLoadStatus full_status =
+            import_text_with(file, size, DFC_TEXT_IMPORT_FULL_PLUGIN_NAME, data, length);
+        if(full_status != DfcLoadPluginMissing) status = full_status;
+    }
     return status;
 }
 
@@ -136,19 +154,28 @@ static bool put_text(void* context, const char* data, size_t length) {
     return storage_file_write(context, data, length) == length;
 }
 
-static bool write_text(File* file, uint8_t* data, size_t length) {
+static DfcLoadStatus
+    write_text_with(File* file, uint8_t* data, size_t length, const char* plugin_name) {
     DfcPlugin plugin;
-    if(dfc_plugin_open(
-           &plugin,
-           DFC_TEXT_EXPORT_PLUGIN_ID,
-           DFC_TEXT_EXPORT_PLUGIN_ID,
-           DFC_TEXT_CODEC_PLUGIN_API_VERSION) != DfcLoadOk)
-        return false;
+    DfcLoadStatus loaded = dfc_plugin_open(
+        &plugin, plugin_name, DFC_TEXT_EXPORT_PLUGIN_ID, DFC_TEXT_CODEC_PLUGIN_API_VERSION);
+    if(loaded != DfcLoadOk) return loaded;
     const DfcTextCodecPlugin* codec = plugin.api;
     const DfcCardStatus status = codec->write(data, length, put_text, file);
     if(status != DfcCardOk) FURI_LOG_E(TAG, "can not write text: %u", (unsigned)status);
     dfc_plugin_close(&plugin);
-    return status == DfcCardOk;
+    return dfc_load_status_of_card(status);
+}
+
+static bool write_text(File* file, uint8_t* data, size_t length) {
+    DfcLoadStatus status = write_text_with(file, data, length, DFC_TEXT_EXPORT_PLUGIN_ID);
+    if(status == DfcLoadUnsupportedFeature) {
+        if(!storage_file_seek(file, 0, true)) return false;
+        const DfcLoadStatus full_status =
+            write_text_with(file, data, length, DFC_TEXT_EXPORT_FULL_PLUGIN_NAME);
+        if(full_status != DfcLoadPluginMissing) status = full_status;
+    }
+    return status == DfcLoadOk;
 }
 
 static bool write_binary(File* file, uint8_t* data, size_t length) {

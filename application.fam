@@ -13,6 +13,8 @@ dfc_core_plugin = dfc_package["dfc_core_plugin"]
 # between them as memory, and its capacities decide how that memory is laid out.
 DFC_CARD_CDEFINES = [
     ("DFC_ENABLE_STORAGE_8K", "0"),
+    ("TC_AES_WIDE_OPS", "1"),
+    ("DFC_PORT_RANDOM_NO_RETRY", "1"),
     # Debug instrumentation (set to 0 for release). DFC_DEBUG_APDU logs RX/TX
     # frames + EV2 state; DFC_DEBUG_SAVE dumps credential fields before a save;
     # DFC_DEBUG_VALIDATE records the rejected validate-model line for save errors.
@@ -63,6 +65,7 @@ DFC_DESFIRE_CDEFINES = DFC_CARD_CDEFINES + [
     ("DFC_ENABLE_STATIC_SIGNATURE", "0"),
     ("DFC_ENABLE_SDM", "0"),
     ("DFC_ENABLE_TRANSACTION_MAC", "0"),
+    ("DFC_ENABLE_KEY_SETS", "0"),
     # Re-enabled: the multi-application EV2 enrollment sends SetConfiguration option 0x05
     # (APPLICATION_CAPABILITIES), whose handler is gated by this flag. Disabling
     # it made that command return PARAMETER_ERROR (91 9E) and the reader aborted.
@@ -71,8 +74,9 @@ DFC_DESFIRE_CDEFINES = DFC_CARD_CDEFINES + [
     ("DFC_ENABLE_TRANSACTION_TIMER", "1"),
 ]
 
-# Everything the core has, for the card that needs it. Its text form is not read:
-# the text plugins are of the build above.
+# Everything the core has, for the card that needs it. The slim text plugins
+# handle standard cards first and fall back to dfc_text_{import,export}_full
+# when a credential uses features compiled out of DFC_DESFIRE_CDEFINES.
 DFC_FULL_CDEFINES = DFC_CARD_CDEFINES
 
 # Every plugin is complete on its own and only one is loaded at a time, so each
@@ -88,7 +92,7 @@ App(
     name="DFC",  # Displayed in menus
     apptype=FlipperAppType.EXTERNAL,
     entry_point="dfc_app",
-    stack_size=10 * 1024,
+    stack_size=5 * 1024,
     fap_category="NFC",
     # Optional values
     fap_version="1.1.1",
@@ -131,8 +135,13 @@ TEXT_EXPORT = [("DFC_TEXT_EXPORT_PLUGIN", "1")]
 ENTRY_POINTS = {
     "desfire_codec": "dfc_card_codec_ep",
     "desfire_engine": "dfc_card_plugin_ep",
+    "desfire_reader": "dfc_card_plugin_ep",
     "text": "dfc_text_codec_ep",
 }
+# On-device fbt/ufbt builds use unity TUs for engine/reader plugins to eliminate
+# intra-plugin .fast.rel.text relocations; host tests set DFC_HOST_BUILD to keep
+# per-file sources for in-process codec+engine merging.
+USE_UNITY = not globals().get("DFC_HOST_BUILD", False)
 
 # Functions in a manifest do not see its names, hence a table and a loop.
 for appid, core, plugin_sources, more_cdefines in (
@@ -142,18 +151,22 @@ for appid, core, plugin_sources, more_cdefines in (
     ("dfc_card_desfire", "desfire_engine", ENGINE_SOURCES, DFC_DESFIRE_CDEFINES),
     ("dfc_codec_desfire_full", "desfire_codec", CODEC_SOURCES, DFC_FULL_CDEFINES),
     ("dfc_card_desfire_full", "desfire_engine", ENGINE_SOURCES, DFC_FULL_CDEFINES),
-    ("dfc_reader_ev1", "desfire_engine", READER_SOURCES, DFC_EV1_CDEFINES + READER),
-    ("dfc_reader", "desfire_engine", READER_SOURCES, DFC_DESFIRE_CDEFINES + READER),
-    ("dfc_reader_full", "desfire_engine", READER_SOURCES, DFC_FULL_CDEFINES + READER),
+    ("dfc_reader_ev1", "desfire_reader", READER_SOURCES, DFC_EV1_CDEFINES + READER),
+    ("dfc_reader", "desfire_reader", READER_SOURCES, DFC_DESFIRE_CDEFINES + READER),
+    ("dfc_reader_full", "desfire_reader", READER_SOURCES, DFC_FULL_CDEFINES + READER),
     ("dfc_text_import", "text", TEXT_SOURCES, DFC_DESFIRE_CDEFINES + TEXT_IMPORT),
     ("dfc_text_export", "text", TEXT_SOURCES, DFC_DESFIRE_CDEFINES + TEXT_EXPORT),
+    ("dfc_text_import_full", "text", TEXT_SOURCES, DFC_FULL_CDEFINES + TEXT_IMPORT),
+    ("dfc_text_export_full", "text", TEXT_SOURCES, DFC_FULL_CDEFINES + TEXT_EXPORT),
 ):
-    plugin_cdefines, plugin_libraries = dfc_core_plugin(app_root, core)
+    plugin_cdefines, plugin_libraries = dfc_core_plugin(app_root, core, unity=USE_UNITY)
     # A later definition of a name replaces the earlier one.
     merged = dict(plugin_cdefines)
     merged.update(more_cdefines)
     # The reader too, or an app with the link would take it for another version.
-    merged.update(LOOPBACK if core == "desfire_engine" else [])
+    merged.update(LOOPBACK if core in ("desfire_engine", "desfire_reader") else [])
+    if USE_UNITY and core == "desfire_engine":
+        merged["DFC_BYTEBUF_IN_UNITY"] = "1"
     App(
         appid=appid,
         apptype=FlipperAppType.PLUGIN,

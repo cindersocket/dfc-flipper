@@ -28,6 +28,7 @@ def apps():
         "Lib": lambda **fields: SimpleNamespace(**fields),
         "FlipperAppType": kinds,
         "app_manifest_path": str(manifest),
+        "DFC_HOST_BUILD": True,
     }
     exec(compile(manifest.read_text(), str(manifest), "exec"), names, {})
     return found
@@ -60,8 +61,10 @@ def codec_of(appid):
     return "dfc_codec_desfire" + appid.removeprefix("dfc_card_desfire").removeprefix("dfc_reader")
 
 
-# An engine is built without the codec. One program can hold both only as one build.
+# An engine is built without the codec, and a reader without the emulator. One
+# host test program can hold them together only as one combined build.
 ENGINE_ONLY = ("DFC_ENABLE_DER_DECODER", "DFC_ENABLE_DER_ENCODER")
+READER_ONLY = ("DFC_ENABLE_EMULATOR",)
 
 
 def build(appid, sources, executable, plugin=True, codec=False):
@@ -79,8 +82,12 @@ def build(appid, sources, executable, plugin=True, codec=False):
         sources += sorted((ROOT / "port").glob("*.c"))
     if codec:
         sources += [*core_sources(codec_of(appid)), *app_sources(codec_of(appid))]
+        drop = ENGINE_ONLY
+        if appid.startswith("dfc_reader"):
+            sources += core_sources("dfc_card_desfire" + appid.removeprefix("dfc_reader"))
+            drop = ENGINE_ONLY + READER_ONLY
         sources = list(dict.fromkeys(sources))
-        cdefines = [(name, value) for name, value in cdefines if name not in ENGINE_ONLY]
+        cdefines = [(name, value) for name, value in cdefines if name not in drop]
     options = ["-std=gnu17", "-O1", "-g", "-Wall", "-Wextra", "-fsanitize=address,undefined"]
     options += ["-fno-sanitize-recover=all", "-Wno-unused-parameter", f"-I{HOST / 'include'}"]
     options += [f"-I{ROOT / 'lib/dfc-core/src'}", f"-I{ROOT / 'lib/dfc-core/port'}"]

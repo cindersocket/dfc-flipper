@@ -1,7 +1,7 @@
 /* Flipper implementation of the engine's platform interface. */
 #include "dfc_port.h"
 #include "dfc_build_config.h"
-#if DFC_ENABLE_LOOPBACK
+#if DFC_ENABLE_LOOPBACK && DFC_ENABLE_EMULATOR
 #include "dfc_loopback_card.h"
 #endif
 
@@ -19,7 +19,7 @@
 #endif
 
 bool dfc_random_fill(uint8_t* buf, size_t len) {
-#if DFC_ENABLE_LOOPBACK
+#if DFC_ENABLE_LOOPBACK && DFC_ENABLE_EMULATOR
     // The development link can script a card's challenges.
     bool ok;
     if(dfc_loopback_random_take(buf, len, &ok)) return ok;
@@ -28,12 +28,14 @@ bool dfc_random_fill(uint8_t* buf, size_t len) {
     return true;
 }
 
+#if !defined(DFC_PORT_RANDOM_NO_RETRY) || !DFC_PORT_RANDOM_NO_RETRY
 void dfc_random_operation_begin(void) {
 }
 
 bool dfc_random_failure_is_retryable(void) {
     return false;
 }
+#endif
 
 void* dfc_platform_alloc(size_t size, DfcAllocTag tag) {
     DFC_UNUSED(tag);
