@@ -46,7 +46,7 @@ DFC_CARD_CDEFINES = [
     ("DFC_MAX_KEYS", "8"),
     ("DFC_FILE_POOL_SIZE", "4096"),
     ("DFC_KEY_POOL_SIZE", "1024"),
-    ("DFC_MAX_FILE_DATA", "1024"),
+    ("DFC_MAX_FILE_DATA", "2048"),
 ]
 
 # The card code comes in three builds, so that a card costs memory only for what its
