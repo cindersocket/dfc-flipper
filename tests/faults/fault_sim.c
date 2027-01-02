@@ -930,7 +930,12 @@ void view_dispatcher_add_view(ViewDispatcher* instance, uint32_t id, View* view)
 }
 void view_dispatcher_remove_view(ViewDispatcher* instance, uint32_t id) {
     furi_check(id < 8 && instance->views[id]);
-    if(instance->current == instance->views[id]) instance->current = NULL;
+    if(instance->current == instance->views[id]) {
+        instance->current = NULL;
+        // Real firmware calls view_dispatcher_set_current_view(vd, NULL),
+        // which calls view_dispatcher_stop() and sets FuriEventLoopFlagStop.
+        instance->stopped = true;
+    }
     instance->views[id] = NULL;
 }
 void view_dispatcher_switch_to_view(ViewDispatcher* instance, uint32_t id) {

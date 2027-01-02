@@ -31,7 +31,7 @@ class Session:
     def __init__(self, executable, credential, changed=None):
         arguments = [str(executable), str(credential)] + ([str(changed)] if changed else [])
         self.process = subprocess.Popen(
-            ["stdbuf", "-oL", *arguments] if sys.platform != "darwin" else arguments,
+            arguments,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

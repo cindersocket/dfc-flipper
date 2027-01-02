@@ -118,8 +118,7 @@ bool dfc_save_card(Dfc* dfc, const char* name) {
                               dfc_credential_storage_save_loaded(data, length);
     if(saved) {
         dfc_discard(data, length);
-    } else {
-        dfc_card_host_open(&dfc->card, data, length, &info);
+    } else if(dfc_card_host_open(&dfc->card, data, length, &info) == DfcLoadOk) {
         dfc->card.unsaved = true;
     }
     return saved;
@@ -138,6 +137,14 @@ void dfc_radio_leave(Dfc* dfc) {
     dfc->nfc = NULL;
 }
 
+void dfc_detach_lazy_view(Dfc* dfc, DfcView view) {
+    // Removing the active view calls view_dispatcher_set_current_view(vd, NULL),
+    // which calls view_dispatcher_stop() and exits the app on the next loop tick.
+    // Switch to the permanent Popup anchor first while the app is still running.
+    if(dfc->popup) view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    view_dispatcher_remove_view(dfc->view_dispatcher, view);
+}
+
 Submenu* dfc_submenu_take(Dfc* dfc) {
     if(!dfc->submenu) {
         dfc->submenu = submenu_alloc();
@@ -149,7 +156,7 @@ Submenu* dfc_submenu_take(Dfc* dfc) {
 
 void dfc_submenu_leave(Dfc* dfc) {
     if(!dfc->submenu) return;
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewMenu);
+    dfc_detach_lazy_view(dfc, DfcViewMenu);
     submenu_free(dfc->submenu);
     dfc->submenu = NULL;
 }
@@ -165,7 +172,7 @@ Widget* dfc_widget_take(Dfc* dfc) {
 
 void dfc_widget_leave(Dfc* dfc) {
     if(!dfc->widget) return;
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewWidget);
+    dfc_detach_lazy_view(dfc, DfcViewWidget);
     widget_free(dfc->widget);
     dfc->widget = NULL;
 }
@@ -181,7 +188,7 @@ TextInput* dfc_text_input_take(Dfc* dfc) {
 
 void dfc_text_input_leave(Dfc* dfc) {
     if(!dfc->text_input) return;
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewTextInput);
+    dfc_detach_lazy_view(dfc, DfcViewTextInput);
     text_input_free(dfc->text_input);
     dfc->text_input = NULL;
 }
@@ -266,15 +273,17 @@ void dfc_free(Dfc* dfc) {
     dfc_text_input_leave(dfc);
     dfc_widget_leave(dfc);
 
-    // Popup
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewPopup);
-    popup_free(dfc->popup);
-
     if(dfc->file_browser) {
         file_browser_stop(dfc->file_browser);
-        view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
+        dfc_detach_lazy_view(dfc, DfcViewFileBrowser);
         file_browser_free(dfc->file_browser);
+        dfc->file_browser = NULL;
     }
+
+    // Popup (removed last as the anchor view)
+    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewPopup);
+    popup_free(dfc->popup);
+    dfc->popup = NULL;
 
     // View Dispatcher
     view_dispatcher_free(dfc->view_dispatcher);

@@ -21,15 +21,16 @@ void dfc_scene_delete_success_on_enter(void* context) {
 
 bool dfc_scene_delete_success_on_event(void* context, SceneManagerEvent event) {
     Dfc* dfc = context;
-    bool consumed = false;
 
-    if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == DfcCustomEventViewExit) {
-            consumed = scene_manager_search_and_switch_to_previous_scene(
-                dfc->scene_manager, DfcSceneMainMenu);
+    if((event.type == SceneManagerEventTypeCustom && event.event == DfcCustomEventViewExit) ||
+       event.type == SceneManagerEventTypeBack) {
+        if(!scene_manager_search_and_switch_to_previous_scene(
+               dfc->scene_manager, DfcSceneMainMenu)) {
+            view_dispatcher_stop(dfc->view_dispatcher);
         }
+        return true;
     }
-    return consumed;
+    return false;
 }
 
 void dfc_scene_delete_success_on_exit(void* context) {

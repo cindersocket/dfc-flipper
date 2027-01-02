@@ -42,7 +42,7 @@ static void dfc_scene_file_select_callback(void* context) {
 static void dfc_scene_file_select_close_browser(Dfc* dfc) {
     if(!dfc->file_browser) return;
     file_browser_stop(dfc->file_browser);
-    view_dispatcher_remove_view(dfc->view_dispatcher, DfcViewFileBrowser);
+    dfc_detach_lazy_view(dfc, DfcViewFileBrowser);
     file_browser_free(dfc->file_browser);
     dfc->file_browser = NULL;
 }

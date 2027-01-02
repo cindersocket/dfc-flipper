@@ -111,6 +111,7 @@ DFC_SHORT_CALL void dfc_radio_leave(Dfc* dfc);
 
 // Submenu, Widget and TextInput are kept only while a scene uses them, leaving
 // heap for plugins and card memory.
+DFC_SHORT_CALL void dfc_detach_lazy_view(Dfc* dfc, DfcView view);
 DFC_SHORT_CALL Submenu* dfc_submenu_take(Dfc* dfc);
 DFC_SHORT_CALL void dfc_submenu_leave(Dfc* dfc);
 DFC_SHORT_CALL Widget* dfc_widget_take(Dfc* dfc);

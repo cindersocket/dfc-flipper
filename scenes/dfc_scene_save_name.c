@@ -61,7 +61,6 @@ bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
 
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventTextInputDone) {
-            strlcpy(dfc->credential_name, dfc->text_store, sizeof(dfc->credential_name));
             // Free TextInput and ValidatorIsFile before dfc_save_card() loads
             // the codec and text-export plugins.
             popup_reset(dfc->popup);
@@ -69,6 +68,7 @@ bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
             view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
             dfc_scene_save_name_release_input(dfc);
             if(dfc_save_card(dfc, dfc->text_store)) {
+                strlcpy(dfc->credential_name, dfc->text_store, sizeof(dfc->credential_name));
                 scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveSuccess);
                 consumed = true;
             } else {
