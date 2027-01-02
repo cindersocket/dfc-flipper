@@ -1,148 +1,97 @@
-#include <flipper_application/flipper_application.h>
-
 #include "../dfc_text_codec_plugin.h"
 
-static const DfcTextHostApi* host_api;
+#include <flipper_application/flipper_application.h>
+#include <furi.h>
 
-static void bind(const DfcTextHostApi* api) {
-    host_api = api;
-}
+#include "../dfc_card_status.h"
+#include "../dfc_memory.h"
+#include "dfc_der.h"
+#include "dfc_text.h"
 
-#define FORWARD(ret, name, params, args) \
-    ret name params {                    \
-        return host_api->name args;      \
-    }
-
-FORWARD(
-    uint8_t,
-    dfc_credential_app_auth_commands,
-    (const DfcCredential* c, const DfcApplication* a),
-    (c, a))
-FORWARD(bool, dfc_credential_clear, (DfcCredential * c), (c))
-FORWARD(
-    uint8_t*,
-    dfc_credential_key,
-    (DfcCredential * c, DfcApplication* a, size_t slot),
-    (c, a, slot))
-FORWARD(
-    const uint8_t*,
-    dfc_credential_key_const,
-    (const DfcCredential* c, const DfcApplication* a, size_t slot),
-    (c, a, slot))
-FORWARD(
-    uint8_t*,
-    dfc_credential_key_in_set,
-    (DfcCredential * c, DfcApplication* a, size_t set, size_t slot),
-    (c, a, set, slot))
-FORWARD(
-    const uint8_t*,
-    dfc_credential_key_in_set_const,
-    (const DfcCredential* c, const DfcApplication* a, size_t set, size_t slot),
-    (c, a, set, slot))
-FORWARD(size_t, dfc_credential_key_length, (uint8_t settings), (settings))
-FORWARD(size_t, dfc_credential_stored_key_length, (size_t length), (length))
-FORWARD(
-    bool,
-    dfc_credential_key_sets_resize,
-    (DfcCredential * c,
-     DfcApplication* a,
-     size_t sets,
-     size_t keys,
-     size_t active_len,
-     size_t max_len),
-    (c, a, sets, keys, active_len, max_len))
-FORWARD(
-    uint8_t*,
-    dfc_credential_key_version_in_set,
-    (DfcCredential * c, DfcApplication* a, size_t set, size_t slot),
-    (c, a, set, slot))
-FORWARD(
-    const uint8_t*,
-    dfc_credential_key_version_in_set_const,
-    (const DfcCredential* c, const DfcApplication* a, size_t set, size_t slot),
-    (c, a, set, slot))
-FORWARD(
-    uint8_t*,
-    dfc_credential_key_set_version,
-    (DfcCredential * c, DfcApplication* a, size_t set),
-    (c, a, set))
-FORWARD(
-    const uint8_t*,
-    dfc_credential_key_set_version_const,
-    (const DfcCredential* c, const DfcApplication* a, size_t set),
-    (c, a, set))
-FORWARD(
-    uint8_t*,
-    dfc_credential_key_set_type,
-    (DfcCredential * c, DfcApplication* a, size_t set),
-    (c, a, set))
-FORWARD(
-    const uint8_t*,
-    dfc_credential_key_set_type_const,
-    (const DfcCredential* c, const DfcApplication* a, size_t set),
-    (c, a, set))
-FORWARD(
-    bool,
-    dfc_credential_key_set_is_initialized,
-    (const DfcCredential* c, const DfcApplication* a, size_t set),
-    (c, a, set))
-FORWARD(
-    bool,
-    dfc_credential_key_set_set_initialized,
-    (DfcCredential * c, DfcApplication* a, size_t set, bool initialized),
-    (c, a, set, initialized))
-FORWARD(
-    bool,
-    dfc_credential_keys_resize,
-    (DfcCredential * c, DfcApplication* a, size_t count, size_t length),
-    (c, a, count, length))
-FORWARD(uint8_t, dfc_credential_picc_auth_commands, (const DfcCredential* c), (c))
-FORWARD(DfcModelStatus, dfc_credential_validate_model, (const DfcCredential* c), (c))
-FORWARD(bool, dfc_uid_length_is_valid, (size_t length), (length))
-FORWARD(bool, dfc_iso_file_id_is_reserved, (uint16_t value), (value))
-FORWARD(size_t, dfc_key_set_type_length, (uint8_t type), (type))
-
-void dfc_credential_reset_application(DfcApplication* a) {
-    host_api->dfc_credential_reset_application(a);
-}
-
-FORWARD(
-    DfcDerStatus,
-    dfc_der_decode,
-    (DfcCredential * c, const uint8_t* data, size_t len),
-    (c, data, len))
-FORWARD(const char*, dfc_der_status_name, (DfcDerStatus status), (status))
-FORWARD(DfcDerStatus, dfc_der_validate_model, (const DfcCredential* c), (c))
-FORWARD(uint8_t*, dfc_file_data, (DfcCredential * c, DfcFile* file), (c, file))
-FORWARD(
-    const uint8_t*,
-    dfc_file_data_const,
-    (const DfcCredential* c, const DfcFile* file),
-    (c, file))
-FORWARD(bool, dfc_file_resize, (DfcCredential * c, DfcFile* file, size_t len), (c, file, len))
-
-#undef FORWARD
-
-static const DfcTextCodecPlugin codec = {
-    .bind = bind,
 #if defined(DFC_TEXT_IMPORT_PLUGIN)
-    .parse = dfc_text_parse,
+
+// Fits the longest representable line: key + ": " + DFC_MAX_FILE_DATA hex pairs + LF.
+#define DFC_TEXT_WINDOW_MAX (DFC_TEXT_KEY_MAX + 2u + (DFC_MAX_FILE_DATA * 3u) + 1u)
+
+static DfcCardStatus parse_credential(
+    DfcTextRead read,
+    void* context,
+    size_t size,
+    uint8_t** data,
+    size_t* length,
+    DfcTextError* error) {
+    DfcCardStatus status = DfcCardOutOfMemory;
+    DfcCredential* credential = dfc_try_alloc(sizeof(DfcCredential));
+    // Leave one byte of headroom when the file is shorter than the cap so a
+    // final line without trailing LF reaches EOF instead of looking overlong.
+    const size_t window_size = size < DFC_TEXT_WINDOW_MAX ? size + 1u :
+                                                            (size_t)DFC_TEXT_WINDOW_MAX;
+    char* window = credential ? dfc_try_alloc(window_size) : NULL;
+    if(window) {
+        memset(credential, 0, sizeof(*credential));
+        status = dfc_card_status_of(
+            dfc_text_parse_stream(credential, read, context, window, window_size, error));
+        dfc_discard(window, window_size);
+    }
+    if(status == DfcCardOk) status = dfc_card_status_of(dfc_der_encoded_size(credential, length));
+    if(status == DfcCardOk && !(*data = dfc_try_alloc(*length))) status = DfcCardOutOfMemory;
+    if(status == DfcCardOk)
+        status = dfc_card_status_of(dfc_der_encode(credential, *data, *length, length));
+    dfc_discard(credential, sizeof(*credential));
+    return status;
+}
+
+static DfcCardStatus plugin_parse(
+    DfcTextRead read,
+    void* context,
+    size_t size,
+    uint8_t** data,
+    size_t* length,
+    DfcTextProblem* problem) {
+    DfcTextError error = {0};
+    *data = NULL;
+    *length = 0;
+    const DfcCardStatus status = parse_credential(read, context, size, data, length, &error);
+    problem->line = error.line;
+    strlcpy(problem->message, error.message, sizeof(problem->message));
+    if(status != DfcCardOk) {
+        dfc_discard(*data, *length);
+        *data = NULL;
+    }
+    return status;
+}
+
+static const DfcTextCodecPlugin codec = {.parse = plugin_parse};
+#define PLUGIN_ID DFC_TEXT_IMPORT_PLUGIN_ID
+
 #else
-    .write = dfc_text_write,
+
+static DfcCardStatus plugin_write(uint8_t* data, size_t length, DfcTextPut put, void* context) {
+    DfcCredential* credential = dfc_try_alloc(sizeof(DfcCredential));
+    if(!credential) return DfcCardOutOfMemory;
+    memset(credential, 0, sizeof(*credential));
+    DfcModelStatus status = dfc_der_decode(credential, data, length);
+    if(status == DfcModelOk) status = dfc_text_write_stream(credential, put, context);
+    dfc_discard(credential, sizeof(*credential));
+    return dfc_card_status_of(status);
+}
+
+static const DfcTextCodecPlugin codec = {.write = plugin_write};
+#define PLUGIN_ID DFC_TEXT_EXPORT_PLUGIN_ID
+
 #endif
-    .status_name = dfc_text_status_name,
-};
 
 static const FlipperAppPluginDescriptor descriptor = {
-#if defined(DFC_TEXT_IMPORT_PLUGIN)
-    .appid = DFC_TEXT_IMPORT_PLUGIN_ID,
-#else
-    .appid = DFC_TEXT_EXPORT_PLUGIN_ID,
-#endif
+    .appid = PLUGIN_ID,
     .ep_api_version = DFC_TEXT_CODEC_PLUGIN_API_VERSION,
     .entry_point = &codec,
 };
 
+#ifdef DFC_UNITY_PLUGIN
+__attribute__((externally_visible)) const FlipperAppPluginDescriptor*
+    dfc_text_codec_ep_impl(void) {
+#else
 const FlipperAppPluginDescriptor* dfc_text_codec_ep(void) {
+#endif
     return &descriptor;
 }

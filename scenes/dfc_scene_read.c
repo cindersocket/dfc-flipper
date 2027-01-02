@@ -1,29 +1,23 @@
 #include "../dfc_i.h"
 #include <dolphin/dolphin.h>
 
-#define TAG "DfcSceneRead"
-
 void dfc_scene_read_on_enter(void* context) {
     Dfc* dfc = context;
     dolphin_deed(DolphinDeedNfcRead);
 
-    // Setup view
-    Popup* popup = dfc->popup;
-    popup_set_header(popup, "Reading", 68, 30, AlignLeft, AlignTop);
-    popup_set_icon(popup, 0, 3, &I_RFIDDolphinReceive_97x61);
+    // The open card says which application to read and holds its keys.
+    const bool started = dfc_card_host_read(&dfc->card, dfc_card_notify, dfc) == DfcLoadOk;
+    dfc_scene_radio_enter(
+        dfc, "Reading", "icons/RFIDDolphinReceive_97x61.ficon", "Could not start\nreader", started);
+}
 
-    dfc->poller = nfc_poller_alloc(dfc->nfc, NfcProtocolIso14443_4a);
-    if(!dfc->poller) {
-        popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
-        popup_set_text(popup, "Could not start\nreader", 64, 42, AlignCenter, AlignTop);
-        view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
-        return;
-    }
-    nfc_poller_start(dfc->poller, dfc_worker_poller_callback, dfc);
-
-    dfc_blink_start(dfc);
-
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+// Ends the reader. The card is then what it read.
+static bool dfc_scene_read_finish(Dfc* dfc) {
+    // Release the scene icon before unloading the reader and loading the codec.
+    popup_reset(dfc->popup);
+    dfc_icon_unload(dfc);
+    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
+    return dfc_card_host_describe(&dfc->card) == DfcLoadOk;
 }
 
 bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
@@ -32,16 +26,16 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
 
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventPollerSuccess) {
-            scene_manager_next_scene(dfc->scene_manager, DfcSceneReadSuccess);
+            scene_manager_next_scene(
+                dfc->scene_manager,
+                dfc_scene_read_finish(dfc) ? DfcSceneReadSuccess : DfcSceneReadError);
             consumed = true;
         } else if(event.event == DfcCustomEventPollerError) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneReadError);
             consumed = true;
         }
-    } else if(event.type == SceneManagerEventTypeBack) {
-        scene_manager_search_and_switch_to_previous_scene(dfc->scene_manager, DfcSceneMainMenu);
-        consumed = true;
     }
+    // Back goes to the menu of the card, which is as it was.
 
     return consumed;
 }
@@ -49,14 +43,9 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
 void dfc_scene_read_on_exit(void* context) {
     Dfc* dfc = context;
 
-    if(dfc->poller) {
-        nfc_poller_stop(dfc->poller);
-        nfc_poller_free(dfc->poller);
-        dfc->poller = NULL;
-    }
-
-    // Clear view
+    // Clear popup and release the icon (LIFO) before stopping radio & unloading plugin.
     popup_reset(dfc->popup);
-
+    dfc_icon_unload(dfc);
+    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
     dfc_blink_stop(dfc);
 }

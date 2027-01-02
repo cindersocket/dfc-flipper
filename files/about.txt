@@ -1,0 +1,11 @@
+github.com/cindersocket/dfc-flipper
+
+DFC is an independent, third-party implementation of the MIFARE DESFire native command protocol.
+
+It is not developed, authorized, licensed, or endorsed by NXP Semiconductors.
+
+"DESFire" is used here solely to describe protocol compatibility, not to claim affiliation.
+
+No guarantee of compatibility or functionality is made. Users assume all risks associated with its use.
+
+MIFARE and DESFire are trademarks of NXP B.V. This software is not associated with, sponsored by, or endorsed by NXP.

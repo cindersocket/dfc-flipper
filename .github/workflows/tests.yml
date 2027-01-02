@@ -4,49 +4,53 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   app-build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: release channel
+            sdk-channel: release
+          - name: dev channel
+            sdk-channel: dev
+    name: 'ufbt: Build for ${{ matrix.name }}'
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Build Flipper app
-        uses: flipperdevices/flipperzero-ufbt-action@v0.1
+        uses: flipperdevices/flipperzero-ufbt-action@v0.1.3
         with:
-          sdk-channel: release
+          sdk-channel: ${{ matrix.sdk-channel }}
+      - name: Verify ELF relocations, version, and release section budgets
+        run: python3 tests/check_fap_elf.py ${{ matrix.sdk-channel == 'dev' && '--no-budgets' || '' }} dist
       - name: Check C formatting
-        uses: flipperdevices/flipperzero-ufbt-action@v0.1
+        if: matrix.sdk-channel == 'release'
+        uses: flipperdevices/flipperzero-ufbt-action@v0.1.3
         with:
           task: lint
           skip-setup: true
 
-  # Test the pinned engine with the same crypto dependencies as the app.
-  engine-tests:
+  # The plugins and, in tests/fault_test.py, the whole app on the runner, with
+  # sanitizers. The engine has its own suites.
+  host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Run the engine suite
-        run: >-
-          make -C lib/core/tests test
-          CRYPTO_BACKEND=tiny
-          TINY_CRYPTO_DIR=../../tiny-crypto-c
-      - name: Run app security regression checks
+      - name: Ensure Python cryptography is installed
         run: |
-          python3 tests/save_name_security_test.py
+          python3 -c "import cryptography" 2>/dev/null || (
+            sudo apt-get update && sudo apt-get install -y python3-cryptography
+          )
+      - name: Run app and plugin tests
+        run: |
+          python3 -m unittest discover -s tests -p '*_test.py' -v
           python3 tests/bytebuf_security_test.py
-
-  engine-sanitizers:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: Run engine suite with ASan and UBSan
-        run: >-
-          make -C lib/core/tests test
-          CRYPTO_BACKEND=tiny
-          TINY_CRYPTO_DIR=../../tiny-crypto-c
-          SANITIZE=address,undefined
+          python3 tests/check_crypto_pin.py

@@ -1,17 +1,19 @@
 # DFC
 
-Read and emulate generic MIFARE DESFire-compatible NFC credentials on Flipper Zero.
+Read and emulate generic MIFARE DESFire EV1, EV2, and EV3-compatible NFC
+credentials on Flipper Zero.
 
 ## Features
 
-- Legacy DES, ISO 3DES, and AES authentication
-- Standard, backup, value, and record files
-- Human-readable .dfc and compiled .dfcb credentials
+- DESFire EV1, EV2, and EV3 protocol profiles, including ISO 7816 commands
+- Legacy DES, ISO 3DES, AES, and EV2First authentication
+- Standard, backup, value, and record files, plus Read Card for keyed credentials
+- Human-readable `.dfc` and compiled `.dfcb` credentials
 - Writable blank-card credentials that can be saved after emulation
 
 ## Credentials
 
-Place saved credentials in SD Card/apps_data/dfc/. DFC uses the all-zero
+Place saved credentials in `SD Card/apps_data/dfc/`. DFC uses the all-zero
 factory DES key at the PICC level when no saved credential is selected.
 
 ## Disclaimer

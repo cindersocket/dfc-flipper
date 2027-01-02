@@ -26,14 +26,14 @@ def _fields(path: Path) -> dict[str, str]:
 def _read_fixture(
     fields: dict[str, str], application: int, file_index: int, key_index: int
 ) -> ReadFixture:
-    app = f"Application {application:02d}"
-    file_prefix = f"{app} File {file_index:02d}"
+    app = f"Application {application:02X}"
+    file_prefix = f"{app} File {file_index:02X}"
     fixture = ReadFixture(
         uid=bytes.fromhex(fields["UID"]),
         aid=bytes.fromhex(fields[f"{app} AID"])[::-1],
         file_number=int(fields[f"{file_prefix} Number"], 16),
         key_number=key_index,
-        key=bytes.fromhex(fields[f"{app} Key {key_index:02d}"]),
+        key=bytes.fromhex(fields[f"{app} Key {key_index:02X}"]),
         data=bytes.fromhex(fields[f"{file_prefix} Data"]),
     )
     if len(fixture.aid) != 3 or not fixture.data:
@@ -51,7 +51,7 @@ def load_read_fixtures(
     path: Path, application: int = 0, key_index: int = 1
 ) -> tuple[ReadFixture, ...]:
     fields = _fields(path)
-    count = int(fields[f"Application {application:02d} File Count"])
+    count = int(fields[f"Application {application:02X} File Count"])
     return tuple(
         _read_fixture(fields, application, file_index, key_index)
         for file_index in range(count)
