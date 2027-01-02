@@ -260,6 +260,97 @@ class PluginTests(unittest.TestCase):
         self.assertIn("event 0", events)
         self.assertIn("changed 0", events)
 
+    def test_transaction_timer_expires_and_rolls_back(self):
+        # Build an EV3 card with a 1-second transaction timer (capability byte 5 = 0x01)
+        # and a 16-byte Backup Data file (free read/write access EE EE).
+        source = self.work / "timer_card.dfc"
+        source.write_text(
+            "Filetype: DFC Credential\n"
+            "Version: 8\n"
+            "Card Generation: EV3\n"
+            "Card Storage: 4096\n"
+            "UID: 04 11 22 33 44 55 66\n"
+            "UID Provenance: Real\n"
+            "PICC Key Settings 1: 0F\n"
+            "PICC Key Settings 2: 01\n"
+            "PICC Authentication Commands: D40\n"
+            "PICC Preferred Authentication Command: D40\n"
+            "PICC Key Count: 1\n"
+            "PICC Key 00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n"
+            "PICC Key 00 Version: 00\n"
+            "PICC File Count: 0\n"
+            "Application Count: 1\n"
+            "Application 00 AID: 01 02 03\n"
+            "Application 00 Key Settings 1: 0F\n"
+            "Application 00 Key Settings 2: 81\n"
+            "Application 00 Authentication Commands: AES, EV2First\n"
+            "Application 00 Preferred Authentication Command: AES\n"
+            "Application 00 Key Count: 1\n"
+            "Application 00 Key 00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n"
+            "Application 00 Key 00 Version: 00\n"
+            "Application 00 File Count: 1\n"
+            "Application 00 File 00 Number: 01\n"
+            "Application 00 File 00 Type: Backup Data\n"
+            "Application 00 File 00 Communication Settings: 00\n"
+            "Application 00 File 00 Access Rights: EE EE\n"
+            "Application 00 File 00 Size: 16\n"
+            "Application 00 File 00 Data: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n"
+            "Application 00 File 00 Data Complete: 1\n"
+            "Application 00 Capability Data: 00 00 00 00 00 01 00 00 00 00\n"
+        )
+        card = self.work / "timer_card.dfcb"
+        self.assertEqual(self.convert("import", source, card).returncode, 0)
+        session = Session(self.work / "dfc_card_desfire", card)
+
+        # 1) Write committed within 1 s succeeds and persists.
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(exchange(session, bytes([0x5A, 3, 2, 1]), 0), b"\x00")
+        self.assertEqual(
+            exchange(session, bytes([0x3D, 1, 0, 0, 0, 4, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF]), 1),
+            b"\x00",
+        )
+        self.assertEqual(session.send("tick 400"), "ok")
+        self.assertEqual(exchange(session, bytes([0xC7]), 0), b"\x00")
+        self.assertEqual(
+            exchange(session, bytes([0xBD, 1, 0, 0, 0, 4, 0, 0]), 1),
+            b"\x00\xDE\xAD\xBE\xEF",
+        )
+
+        # 2) Write held > 1 s before CommitTransaction drops activation silently and rolls back.
+        self.assertEqual(
+            exchange(session, bytes([0x3D, 1, 0, 0, 0, 4, 0, 0, 0xCA, 0xFE, 0xBA, 0xBE]), 0),
+            b"\x00",
+        )
+        self.assertEqual(session.send("tick 1100"), "ok")
+        self.assertEqual(session.send(framed([0x02 | 1, 0xC7])), "- sleep")
+        # Re-activate and verify the file still holds DE AD BE EF.
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(exchange(session, bytes([0x5A, 3, 2, 1]), 0), b"\x00")
+        self.assertEqual(
+            exchange(session, bytes([0xBD, 1, 0, 0, 0, 4, 0, 0]), 1),
+            b"\x00\xDE\xAD\xBE\xEF",
+        )
+
+        # 3) Long idle gap before activation and 32-bit tick wrap-around do not falsely expire.
+        self.assertEqual(session.send("off"), "- sleep")
+        self.assertEqual(session.send("settick 4294967200"), "ok")
+        self.assertEqual(session.send("tick 5000"), "ok")
+        self.assertEqual(session.send("settick 4294967200"), "ok")
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(exchange(session, bytes([0x5A, 3, 2, 1]), 0), b"\x00")
+        self.assertEqual(
+            exchange(session, bytes([0x3D, 1, 0, 0, 0, 4, 0, 0, 0x11, 0x22, 0x33, 0x44]), 1),
+            b"\x00",
+        )
+        # 200 ms across 32-bit wrap (4294967200 -> 104) must still commit.
+        self.assertEqual(session.send("tick 200"), "ok")
+        self.assertEqual(exchange(session, bytes([0xC7]), 0), b"\x00")
+        self.assertEqual(
+            exchange(session, bytes([0xBD, 1, 0, 0, 0, 4, 0, 0]), 1),
+            b"\x00\x11\x22\x33\x44",
+        )
+        session.close()
+
     def test_reader_reads_what_its_key_opens(self):
         content = bytes(i * 7 & 0xFF for i in range(700))
         for name, key_settings in (("DES", 0x01), ("3K3DES", 0x41), ("AES", 0x81)):

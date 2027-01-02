@@ -34,10 +34,29 @@ struct DfcRunningCard {
     DfcCardNotify notify;
     void* notify_context;
     DfcHardwareTiming timings[DfcTimingCount];
+#if DFC_ENABLE_TRANSACTION_TIMER
+    uint32_t last_tick;
+    bool has_last_tick;
+#endif
     bool read_chain_active;
     uint8_t pending_event;
     uint8_t last_notified_event;
 };
+
+#if DFC_ENABLE_TRANSACTION_TIMER
+static uint32_t ticks_to_ms(uint32_t ticks) {
+    const uint32_t freq = furi_kernel_get_tick_frequency();
+    if(freq == 1000u || freq == 0u) return ticks;
+    // Pure 32-bit math avoids linking libgcc's ~700 B 64-bit divider.
+    const uint32_t seconds = ticks / freq;
+    const uint32_t rem = ticks % freq;
+    if(seconds >= UINT32_MAX / 1000u) return UINT32_MAX;
+    const uint32_t rem_ms = (rem <= UINT32_MAX / 1000u) ? ((rem * 1000u) / freq) :
+                                                          (rem / (freq / 1000u));
+    const uint32_t base_ms = seconds * 1000u;
+    return UINT32_MAX - base_ms < rem_ms ? UINT32_MAX : base_ms + rem_ms;
+}
+#endif
 
 // The engine reports events without a card. There is one at a time.
 static DfcRunningCard* running;
@@ -129,12 +148,18 @@ static void on_field_off(void* context) {
     DfcRunningCard* card = context;
     dfc_virtual_picc_field_off(card->session);
     card->read_chain_active = false;
+#if DFC_ENABLE_TRANSACTION_TIMER
+    card->has_last_tick = false;
+#endif
     card->pending_event = DFC_EVENT_NONE;
     emit_notify(card, DfcCardEventIdle);
 }
 
 DFC_COLD_CODE static bool on_select(void* context, DfcRadioIdentity* identity) {
     DfcRunningCard* card = context;
+#if DFC_ENABLE_TRANSACTION_TIMER
+    card->has_last_tick = false;
+#endif
     DfcVirtualPiccActivation activation;
     if(dfc_virtual_picc_scan_iso14443a(card->session, &activation) != DfcVirtualPiccStatusOk)
         return false;
@@ -166,6 +191,23 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     // Lives on the 8 KB NfcWorker stack rather than DfcRunningCard heap.
     uint8_t reply[DFC_RADIO_FRAME_MAX];
     const bool was_active = card->session->iso_dep_selected;
+#if DFC_ENABLE_TRANSACTION_TIMER
+    if(was_active) {
+        const uint32_t now = furi_get_tick();
+        if(card->has_last_tick) {
+            dfc_virtual_picc_advance_time(card->session, ticks_to_ms(now - card->last_tick));
+            if(!card->session->activated) {
+                card->read_chain_active = false;
+                card->has_last_tick = false;
+                card->pending_event = DFC_EVENT_NONE;
+                emit_notify(card, DfcCardEventIdle);
+                return false;
+            }
+        }
+        card->last_tick = now;
+        card->has_last_tick = true;
+    }
+#endif
     if(was_active && dfc_iso_dep_is_pps(data[0]) &&
        card->credential->card.generation != DfcGenerationEv1) {
         if(is_usable_pps(data, length)) {
@@ -192,6 +234,10 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
             card->session->iso_dep_reader_max_inf = tx_inf_limit;
         if(card->session->iso_dep_max_inf > tx_inf_limit)
             card->session->iso_dep_max_inf = tx_inf_limit;
+#if DFC_ENABLE_TRANSACTION_TIMER
+        card->last_tick = furi_get_tick();
+        card->has_last_tick = true;
+#endif
     }
     const uint32_t prepared = DWT->CYCCNT;
     if(status == DfcVirtualPiccStatusOk && reply_length) send(radio, reply, reply_length);
@@ -212,6 +258,9 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     }
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
+#if DFC_ENABLE_TRANSACTION_TIMER
+    card->has_last_tick = false;
+#endif
     if(was_active && dfc_iso_dep_is_deselect(data[0])) emit_notify(card, DfcCardEventIdle);
     return false;
 }

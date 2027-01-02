@@ -3,6 +3,15 @@
 #include <furi_hal.h>
 
 HostCycleCounter host_cycle_counter;
+uint32_t host_tick_ms;
+
+uint32_t furi_get_tick(void) {
+    return host_tick_ms;
+}
+
+uint32_t furi_kernel_get_tick_frequency(void) {
+    return 1000u;
+}
 
 // Predictable, so a session can be repeated.
 void furi_hal_random_fill_buf(uint8_t* data, size_t length) {

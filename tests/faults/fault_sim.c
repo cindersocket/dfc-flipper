@@ -1115,6 +1115,9 @@ void furi_hal_random_fill_buf(uint8_t* data, size_t length) {
 uint32_t furi_get_tick(void) {
     return 0;
 }
+uint32_t furi_kernel_get_tick_frequency(void) {
+    return 1000u;
+}
 void furi_delay_ms(uint32_t milliseconds) {
     UNUSED(milliseconds);
 }

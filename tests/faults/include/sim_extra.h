@@ -7,6 +7,7 @@ typedef enum {
 } FuriTimerThreadPriority;
 void furi_timer_set_thread_priority(FuriTimerThreadPriority priority);
 uint32_t furi_get_tick(void);
+uint32_t furi_kernel_get_tick_frequency(void);
 // Dropped, but still a use of what is named.
 static inline void sim_log(const char* format, ...) {
     (void)format;

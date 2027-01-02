@@ -62,6 +62,18 @@ NfcError nfc_iso14443a_listener_set_col_res_data(
 }
 
 static void exchange(Nfc* nfc, char* line) {
+    if(strncmp(line, "tick ", 5) == 0) {
+        host_tick_ms += (uint32_t)strtoul(line + 5, NULL, 10);
+        puts("ok");
+        fflush(stdout);
+        return;
+    }
+    if(strncmp(line, "settick ", 8) == 0) {
+        host_tick_ms = (uint32_t)strtoul(line + 8, NULL, 10);
+        puts("ok");
+        fflush(stdout);
+        return;
+    }
     NfcEvent event = {.type = NfcEventTypeFieldOff};
     BitBuffer request = {0};
     if(strncmp(line, "off", 3) != 0) {

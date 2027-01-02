@@ -76,6 +76,9 @@ size_t furi_stream_buffer_receive(
     uint32_t timeout);
 void furi_stream_buffer_reset(FuriStreamBuffer* stream);
 void furi_delay_ms(uint32_t milliseconds);
+uint32_t furi_get_tick(void);
+uint32_t furi_kernel_get_tick_frequency(void);
+extern uint32_t host_tick_ms;
 
 #ifndef __APPLE__
 size_t strlcpy(char* to, const char* from, size_t size);
