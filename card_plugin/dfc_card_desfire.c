@@ -19,6 +19,14 @@
 #include "dfc_port.h"
 #include "dfc_virtual_picc.h"
 
+#ifdef DFC_BYTEBUF_IN_UNITY
+#define DFC_COLD_CODE __attribute__((section(".code2"), noinline))
+#else
+#define DFC_COLD_CODE
+#endif
+
+#define DFC_EVENT_NONE 0xFFu
+
 struct DfcRunningCard {
     DfcCredential* credential;
     DfcVirtualPiccSession* session;
@@ -27,10 +35,18 @@ struct DfcRunningCard {
     void* notify_context;
     DfcHardwareTiming timings[DfcTimingCount];
     bool read_chain_active;
+    uint8_t pending_event;
+    uint8_t last_notified_event;
 };
 
 // The engine reports events without a card. There is one at a time.
 static DfcRunningCard* running;
+
+static void emit_notify(DfcRunningCard* card, DfcCardEvent event) {
+    if(!card->notify || card->last_notified_event == (uint8_t)event) return;
+    card->last_notified_event = (uint8_t)event;
+    card->notify(card->notify_context, event);
+}
 
 void dfc_port_notify(void* context, DfcEvent event) {
     UNUSED(context);
@@ -40,7 +56,8 @@ void dfc_port_notify(void* context, DfcEvent event) {
         [DfcEventAuthenticated] = DfcCardEventAuthenticated,
         [DfcEventFileRequested] = DfcCardEventFileRequested,
     };
-    running->notify(running->notify_context, events[event]);
+    // Deferred until after TX so the GUI event queue never stalls the RF reply.
+    running->pending_event = (uint8_t)events[event];
 }
 
 static void send(DfcRadio* radio, uint8_t* frame, size_t length) {
@@ -112,10 +129,11 @@ static void on_field_off(void* context) {
     DfcRunningCard* card = context;
     dfc_virtual_picc_field_off(card->session);
     card->read_chain_active = false;
-    if(card->notify) card->notify(card->notify_context, DfcCardEventIdle);
+    card->pending_event = DFC_EVENT_NONE;
+    emit_notify(card, DfcCardEventIdle);
 }
 
-static bool on_select(void* context, DfcRadioIdentity* identity) {
+DFC_COLD_CODE static bool on_select(void* context, DfcRadioIdentity* identity) {
     DfcRunningCard* card = context;
     DfcVirtualPiccActivation activation;
     if(dfc_virtual_picc_scan_iso14443a(card->session, &activation) != DfcVirtualPiccStatusOk)
@@ -159,10 +177,22 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
 
     DfcTimingKind kind = DfcTimingCount;
     const bool timed = was_active && is_read(card, data, length, &kind);
+    card->pending_event = DFC_EVENT_NONE;
     const uint32_t started = DWT->CYCCNT;
     size_t reply_length = 0;
     const DfcVirtualPiccStatus status = dfc_virtual_picc_iso_dep_frame_exchange(
         card->session, data, length, reply, sizeof(reply) - 2, &reply_length);
+    if(!was_active && status == DfcVirtualPiccStatusOk && card->session->iso_dep_selected) {
+        // Stock Flipper firmware enforces a 10 ms ST25R3916 TXE timeout at
+        // 106 kbps, so cap outgoing I-blocks to 64 B (FSDI=5 -> 61 B INF,
+        // ~5.6 ms on air) instead of letting FSDI>=7 readers trigger 256 B
+        // (~22 ms) READ_DATA_ISO / READ_RECORDS_ISO replies.
+        const uint8_t tx_inf_limit = dfc_iso_dep_max_inf(5);
+        if(card->session->iso_dep_reader_max_inf > tx_inf_limit)
+            card->session->iso_dep_reader_max_inf = tx_inf_limit;
+        if(card->session->iso_dep_max_inf > tx_inf_limit)
+            card->session->iso_dep_max_inf = tx_inf_limit;
+    }
     const uint32_t prepared = DWT->CYCCNT;
     if(status == DfcVirtualPiccStatusOk && reply_length) send(radio, reply, reply_length);
     if(timed) {
@@ -174,11 +204,15 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
 #if DFC_DEBUG_TIMING
     if(was_active) log_timing(card, data, length, reply, reply_length, prepared - started);
 #endif
-    dfc_secure_wipe(reply, sizeof(reply));
+    if(reply_length)
+        dfc_secure_wipe(reply, reply_length + (status == DfcVirtualPiccStatusOk ? 2u : 0u));
+    if(card->pending_event != DFC_EVENT_NONE) {
+        emit_notify(card, (DfcCardEvent)card->pending_event);
+        card->pending_event = DFC_EVENT_NONE;
+    }
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
-    if(was_active && dfc_iso_dep_is_deselect(data[0]) && card->notify)
-        card->notify(card->notify_context, DfcCardEventIdle);
+    if(was_active && dfc_iso_dep_is_deselect(data[0])) emit_notify(card, DfcCardEventIdle);
     return false;
 }
 
@@ -188,7 +222,7 @@ static const DfcRadioCard radio_handlers = {
     .receive = on_receive,
 };
 
-static bool card_stop(DfcRunningCard* card) {
+DFC_COLD_CODE static bool card_stop(DfcRunningCard* card) {
     if(card->radio) dfc_radio_stop(card->radio);
     running = NULL;
     // Rolls back a transaction that the reader left open.
@@ -198,7 +232,7 @@ static bool card_stop(DfcRunningCard* card) {
     return changed;
 }
 
-static DfcRunningCard* card_start(
+DFC_COLD_CODE static DfcRunningCard* card_start(
     void* model,
     uint32_t layout,
     Nfc* nfc,
@@ -214,6 +248,8 @@ static DfcRunningCard* card_start(
     card->credential = model;
     card->notify = notify;
     card->notify_context = context;
+    card->pending_event = DFC_EVENT_NONE;
+    card->last_notified_event = DFC_EVENT_NONE;
     card->session = dfc_virtual_picc_session_alloc(card->credential);
     if(card->session) {
         running = card;
@@ -227,7 +263,7 @@ static DfcRunningCard* card_start(
     return card;
 }
 
-static const DfcHardwareTiming* card_timings(const DfcRunningCard* card) {
+DFC_COLD_CODE static const DfcHardwareTiming* card_timings(const DfcRunningCard* card) {
     return card->timings;
 }
 

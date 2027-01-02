@@ -1,25 +1,35 @@
 #include "dfc_card_radio.h"
+#include "../dfc_memory.h"
 
 #include <furi.h>
+#if defined(__arm__)
+#include <furi_hal_nfc.h>
+#endif
 #include <lib/nfc/protocols/iso14443_3a/iso14443_3a.h>
 #include <toolbox/bit_buffer.h>
-
-#define TAG "DfcRadio"
 
 struct DfcRadio {
     Nfc* nfc;
     const DfcRadioCard* handlers;
     void* card;
+#if !defined(__arm__)
     BitBuffer* tx;
+#endif
     bool sent;
 };
 
 void dfc_radio_send(DfcRadio* radio, const uint8_t* data, size_t bits) {
     if(bits == 0 || bits > DFC_RADIO_FRAME_MAX * 8) return;
+#if defined(__arm__)
+    // Equivalent to nfc_listener_tx() without a 256 B BitBuffer copy on the
+    // RF hot path or its ~320 B heap allocation during emulation.
+    while(furi_hal_nfc_timer_block_tx_is_running()) {
+    }
+    radio->sent = furi_hal_nfc_listener_tx(data, bits) == FuriHalNfcErrorNone;
+#else
     bit_buffer_copy_bits(radio->tx, data, bits);
-    const NfcError error = nfc_listener_tx(radio->nfc, radio->tx);
-    radio->sent = true;
-    if(error != NfcErrorNone) FURI_LOG_W(TAG, "Tx error: %d", error);
+    radio->sent = nfc_listener_tx(radio->nfc, radio->tx) == NfcErrorNone;
+#endif
 }
 
 // Readies the card for the next wake-up. A random UID may be a new one by then.
@@ -52,9 +62,16 @@ static NfcCommand radio_callback(NfcEvent event, void* context) {
 }
 
 DfcRadio* dfc_radio_start(Nfc* nfc, const DfcRadioCard* handlers, void* card) {
-    DfcRadio* radio = malloc(sizeof(DfcRadio));
+    DfcRadio* radio = dfc_try_alloc(sizeof(DfcRadio));
+    if(!radio) return NULL;
     *radio = (DfcRadio){.nfc = nfc, .handlers = handlers, .card = card};
+#if !defined(__arm__)
+    if(memmgr_heap_get_max_free_block() < 1024u) {
+        free(radio);
+        return NULL;
+    }
     radio->tx = bit_buffer_alloc(DFC_RADIO_FRAME_MAX);
+#endif
     nfc_set_fdt_listen_fc(nfc, ISO14443_3A_FDT_LISTEN_FC);
     nfc_config(nfc, NfcModeListener, NfcTechIso14443a);
     const bool armed = arm(radio);
@@ -67,6 +84,8 @@ DfcRadio* dfc_radio_start(Nfc* nfc, const DfcRadioCard* handlers, void* card) {
 
 void dfc_radio_stop(DfcRadio* radio) {
     nfc_stop(radio->nfc);
+#if !defined(__arm__)
     bit_buffer_free(radio->tx);
+#endif
     free(radio);
 }
