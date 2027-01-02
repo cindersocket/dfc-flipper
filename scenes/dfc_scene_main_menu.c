@@ -15,8 +15,11 @@ void dfc_scene_main_menu_submenu_callback(void* context, uint32_t index) {
 
 void dfc_scene_main_menu_on_enter(void* context) {
     Dfc* dfc = context;
+    // Defensively release any card still held when returning to the main menu
+    // (e.g. after a failed Delete or SaveSuccess) before allocating Submenu or
+    // entering FileBrowser/About.
+    dfc_card_host_close(&dfc->card);
     Submenu* submenu = dfc_submenu_take(dfc);
-    submenu_reset(submenu);
 
     submenu_add_item(
         submenu,

@@ -6,11 +6,8 @@ static void dfc_scene_blank_card_submenu_callback(void* context, uint32_t index)
     view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
 }
 
-void dfc_scene_blank_card_on_enter(void* context) {
-    Dfc* dfc = context;
+static void dfc_scene_blank_card_populate(Dfc* dfc) {
     Submenu* submenu = dfc_submenu_take(dfc);
-    // Coming back from a card ends it.
-    dfc_card_host_close(&dfc->card);
     submenu_set_header(submenu, "Credential Type");
     for(size_t i = 0; i < dfc_blank_card_count; i++)
         submenu_add_item(
@@ -18,6 +15,13 @@ void dfc_scene_blank_card_on_enter(void* context) {
     submenu_set_selected_item(
         submenu, scene_manager_get_scene_state(dfc->scene_manager, DfcSceneBlankCard));
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewMenu);
+}
+
+void dfc_scene_blank_card_on_enter(void* context) {
+    Dfc* dfc = context;
+    // Coming back from a card ends it before taking the Submenu (LIFO heap).
+    dfc_card_host_close(&dfc->card);
+    dfc_scene_blank_card_populate(dfc);
 }
 
 bool dfc_scene_blank_card_on_event(void* context, SceneManagerEvent event) {
@@ -40,16 +44,27 @@ bool dfc_scene_blank_card_on_event(void* context, SceneManagerEvent event) {
         dfc_credential_storage_show_error("Card path too long");
         return true;
     }
+
+    // Free Submenu before dfc_load_card() loads a codec or text-import plugin.
+    popup_reset(dfc->popup);
+    popup_set_header(dfc->popup, "Loading...", 64, 32, AlignCenter, AlignCenter);
+    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    dfc_submenu_leave(dfc);
+
     char message[64];
     if(dfc_load_card(dfc, path, message, sizeof(message))) {
         scene_manager_set_scene_state(dfc->scene_manager, DfcSceneSavedMenu, 0);
         scene_manager_next_scene(dfc->scene_manager, DfcSceneSavedMenu);
     } else {
         dfc_credential_storage_show_error(message);
+        popup_reset(dfc->popup);
+        dfc_scene_blank_card_populate(dfc);
     }
     return true;
 }
 
 void dfc_scene_blank_card_on_exit(void* context) {
-    dfc_submenu_leave(context);
+    Dfc* dfc = context;
+    dfc_submenu_leave(dfc);
+    popup_reset(dfc->popup);
 }

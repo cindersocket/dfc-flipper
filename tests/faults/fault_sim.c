@@ -42,6 +42,7 @@ static unsigned cards_loaded;
 static unsigned texts_loaded;
 static unsigned radios_held;
 static unsigned browsers_held;
+static unsigned lazy_views_held;
 typedef struct NfcPoller NfcPoller;
 static NfcPoller* polling;
 static bool link_registered;
@@ -270,8 +271,9 @@ PluginManagerError plugin_manager_load_single(PluginManager* manager, const char
         problem("%s is loaded beside another plugin", name);
     // The radio's worker costs memory that reading and writing a file need.
     if(!engine && radios_held) problem("%s is loaded while the radio is held", name);
-    // So does the file picker.
+    // So do the file picker and lazy scene views (Submenu, Widget, TextInput).
     if(browsers_held) problem("%s is loaded while the file picker is held", name);
+    if(lazy_views_held) problem("%s is loaded while a lazy view is held", name);
     if(engine && !radios_held && !link_registered) problem("%s is loaded without the radio", name);
     if(text)
         texts_loaded++;
@@ -458,14 +460,16 @@ enum {
     KindBrowser,
 };
 
-#define MODULE(Type, lower, kind_of)       \
-    Type* lower##_alloc(void) {            \
-        Type* object = NEW(Type, #lower);  \
-        object->view.kind = kind_of;       \
-        return object;                     \
-    }                                      \
-    View* lower##_get_view(Type* object) { \
-        return &object->view;              \
+#define MODULE(Type, lower, kind_of)                                                    \
+    Type* lower##_alloc(void) {                                                         \
+        Type* object = NEW(Type, #lower);                                               \
+        object->view.kind = kind_of;                                                    \
+        if(kind_of == KindSubmenu || kind_of == KindTextInput || kind_of == KindWidget) \
+            lazy_views_held++;                                                          \
+        return object;                                                                  \
+    }                                                                                   \
+    View* lower##_get_view(Type* object) {                                              \
+        return &object->view;                                                           \
     }
 
 struct Submenu {
@@ -514,6 +518,7 @@ MODULE(TextInput, text_input, KindTextInput)
 MODULE(Widget, widget, KindWidget)
 
 void submenu_free(Submenu* submenu) {
+    lazy_views_held--;
     END(submenu);
 }
 void submenu_add_item(
@@ -593,6 +598,7 @@ void loading_free(Loading* loading) {
 }
 
 void text_input_free(TextInput* input) {
+    lazy_views_held--;
     END(input);
 }
 void text_input_reset(TextInput* input) {
@@ -652,6 +658,7 @@ void name_generator_make_auto(char* name, size_t size, const char* prefix) {
 }
 
 void widget_free(Widget* widget) {
+    lazy_views_held--;
     END(widget);
 }
 void widget_reset(Widget* widget) {

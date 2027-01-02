@@ -47,7 +47,24 @@ void view_dispatcher_send_custom_event(ViewDispatcher* dispatcher, uint32_t even
     ui.chosen = event;
 }
 void view_dispatcher_switch_to_view(ViewDispatcher* dispatcher, uint32_t view) {
-    assert(view == DfcViewMenu);
+    assert(view == DfcViewMenu || view == DfcViewPopup);
+}
+void popup_reset(Popup* popup) {
+    (void)popup;
+}
+void popup_set_header(
+    Popup* popup,
+    const char* text,
+    uint8_t x,
+    uint8_t y,
+    Align horizontal,
+    Align vertical) {
+    (void)popup;
+    (void)text;
+    (void)x;
+    (void)y;
+    (void)horizontal;
+    (void)vertical;
 }
 void scene_manager_next_scene(SceneManager* manager, uint32_t scene) {
     ui.next = (DfcScene)scene;

@@ -9,3 +9,11 @@ typedef struct Loading Loading;
 typedef struct TextInput TextInput;
 typedef struct Widget Widget;
 typedef struct FileBrowser FileBrowser;
+
+typedef enum {
+    AlignLeft,
+    AlignRight,
+    AlignTop,
+    AlignBottom,
+    AlignCenter,
+} Align;
