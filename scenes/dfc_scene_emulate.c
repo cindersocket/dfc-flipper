@@ -35,6 +35,7 @@ bool dfc_scene_emulate_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == DfcCustomEventEmulate) {
             popup_set_header(popup, "Emulating", 68, 30, AlignLeft, AlignTop);
+            consumed = true;
         } else if(event.event == DfcCustomEventAppSelected) {
             popup_set_header(popup, "App\nSelected", 68, 30, AlignLeft, AlignTop);
             consumed = true;

@@ -94,7 +94,7 @@ load it again. When a credential has been modified, verify that saving it as
 menu is still using memory.
 
 The Flipper build accepts at most 16 applications, 30 files, 8 keys per
-application or at the PICC level, 4 KiB of total file payload, 1 KiB in one
+application or at the PICC level, 4 KiB of total file payload, 2 KiB in one
 file, and 1 KiB of key material. Its ATS must advertise a 64 byte frame size,
 FWI at least 8, and no NAD support. The radio transmits at 106 kbit/s, though an
 ATS may retain higher-rate capability bytes. A 4 byte random UID needs ATQA
@@ -143,8 +143,8 @@ they're tracked manually here instead.
 | AES (0xAA)           | 16 bytes   | Enciphered |        |
 
 Also verify:
-- Reading a card with the default (all-zero) PICC-level key succeeds when no
-  saved credential is loaded.
+- **Read Card** in an open credential's menu authenticates with the configured
+  primary application key and reads its data files from a physical card.
 - Emulating a saved credential is accepted by a real reader configured with
   the same AID/key.
 - Emulating a saved credential triggers DESFire authentication and file reads

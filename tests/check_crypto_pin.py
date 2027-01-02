@@ -69,8 +69,12 @@ def verify_pins(core_dir: Path, crypto_dir: Path) -> list[str]:
     except ValueError as exc:
         errors.append(str(exc))
 
+    plugins = manifest.get("plugins")
+    if not isinstance(plugins, dict) or not plugins:
+        errors.append("dfc-core manifest has no plugins")
+        plugins = {}
     required_sources: set[str] = set()
-    for plugin in manifest.get("plugins", {}).values():
+    for plugin in plugins.values():
         required_sources.update(plugin.get("tiny_crypto_sources", ()))
     for rel in sorted(required_sources):
         if not (crypto_dir / rel).is_file():
@@ -79,7 +83,9 @@ def verify_pins(core_dir: Path, crypto_dir: Path) -> list[str]:
     required_headers = (
         ("src/tiny_crypto/crc.h", "TC_CRC32_update"),
         ("src/tiny_crypto/config_aes.h", "TC_AES_SBOX_MODE_FAST"),
+        ("src/tiny_crypto/config_aes.h", "TC_AES_SBOX_MODE_CONSTANT_TIME"),
         ("src/tiny_crypto/config_des.h", "TC_DES_SBOX_MODE_FAST"),
+        ("src/tiny_crypto/config_des.h", "TC_DES_SBOX_MODE_CONSTANT_TIME"),
     )
     for rel, symbol in required_headers:
         path = crypto_dir / rel

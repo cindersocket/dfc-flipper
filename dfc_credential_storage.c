@@ -80,8 +80,9 @@ static DfcLoadStatus probe(File* file, DfcFileInfo* info) {
     return dfc_load_status_of_probe(status, info);
 }
 
-static DfcLoadStatus read_binary(File* file, size_t size, uint8_t** data, size_t* length) {
-    if(size > DFC_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+static DfcLoadStatus read_binary(File* file, uint64_t file_size, uint8_t** data, size_t* length) {
+    if(file_size > DFC_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+    const size_t size = (size_t)file_size;
     *data = dfc_try_alloc(size);
     if(!*data) return DfcLoadOutOfMemory;
     *length = size;
@@ -118,8 +119,9 @@ static DfcLoadStatus import_text_with(
     return status;
 }
 
-static DfcLoadStatus import_text(File* file, size_t size, uint8_t** data, size_t* length) {
-    if(size > DFC_TEXT_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+static DfcLoadStatus import_text(File* file, uint64_t file_size, uint8_t** data, size_t* length) {
+    if(file_size > DFC_TEXT_CREDENTIAL_MAX_SIZE) return DfcLoadTooLarge;
+    const size_t size = (size_t)file_size;
     DfcLoadStatus status = import_text_with(file, size, DFC_TEXT_IMPORT_PLUGIN_ID, data, length);
     if(status == DfcLoadUnsupportedFeature) {
         if(!storage_file_seek(file, 0, true)) return DfcLoadOpenFailed;
@@ -141,12 +143,12 @@ DfcLoadStatus dfc_credential_storage_read(
     DfcLoadStatus status = DfcLoadOpenFailed;
     File* file = storage_file_alloc(store.storage);
     if(storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        const size_t size = (size_t)storage_file_size(file);
+        const uint64_t file_size = storage_file_size(file);
         status = probe(file, info);
         if(status == DfcLoadOk && !storage_file_seek(file, 0, true)) status = DfcLoadOpenFailed;
         if(status == DfcLoadOk)
-            status = info->text ? import_text(file, size, data, length) :
-                                  read_binary(file, size, data, length);
+            status = info->text ? import_text(file, file_size, data, length) :
+                                  read_binary(file, file_size, data, length);
     }
     storage_file_close(file);
     storage_file_free(file);

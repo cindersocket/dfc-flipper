@@ -15,8 +15,8 @@
 #define COMMAND       "dfc"
 // A dfcb of 2 KB of file data in one line, and no more than the heap stands.
 #define LINE_LIMIT    4608u
-// The longest answer a card here gives: a whole file of 1 KB with its framing.
-#define RESPONSE_SIZE 1056u
+// The longest answer a card here gives: a whole file of 2 KB with its framing.
+#define RESPONSE_SIZE 2080u
 #define OUTPUT_SIZE   256u
 #define POLL_MS       20u
 // The app thread drops the rest of an answer that nobody takes for this long.

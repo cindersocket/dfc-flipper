@@ -373,6 +373,58 @@ class PluginTests(unittest.TestCase):
         )
         session.close()
 
+    def test_chained_iso_dep_write_data_over_128_bytes(self):
+        # Create an application and a 256-byte Standard Data file, then write all
+        # 256 bytes in one chained ISO-DEP WriteData_ISO (0x8D) command (> 128 B)
+        # split across 60-byte I-blocks with R(ACK) handshakes and read it back.
+        session = self.card("desfire", "ev3-8k")
+        session.send(framed([0xE0, 0x80]))
+        block = 0
+
+        def send_apdu(payload: bytes) -> bytes:
+            nonlocal block
+            reply = bytes.fromhex(session.send(framed([0x02 | block, *payload])).strip("- "))
+            block ^= 1
+            result = bytearray()
+            while True:
+                result.extend(reply[1:-2])
+                if not (reply[0] & 0x10):
+                    return bytes(result)
+                reply = bytes.fromhex(session.send(framed([0xA2 | block])).strip("- "))
+                block ^= 1
+
+        # CreateApplication(AID=010203, KS1=0x0F, KS2=0x81), SelectApplication,
+        # CreateStdDataFile(file=01, comm=00 plain, rights=EEEE, size=256).
+        self.assertEqual(send_apdu(bytes([0xCA, 0x03, 0x02, 0x01, 0x0F, 0x81])), b"\x00")
+        self.assertEqual(send_apdu(bytes([0x5A, 0x03, 0x02, 0x01])), b"\x00")
+        self.assertEqual(
+            send_apdu(bytes([0xCD, 0x01, 0x00, 0xEE, 0xEE, 0x00, 0x01, 0x00])),
+            b"\x00",
+        )
+
+        # WriteData_ISO (0x8D): 8-byte header + 256-byte payload = 264 B (> 128 B).
+        pattern = bytes((i * 13 + 7) & 0xFF for i in range(256))
+        cmd = bytes([0x8D, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]) + pattern
+        chunks = [cmd[i : i + 60] for i in range(0, len(cmd), 60)]
+        self.assertGreater(len(chunks), 2)
+        for chunk in chunks[:-1]:
+            ack = bytes.fromhex(session.send(framed([0x12 | block, *chunk])))
+            self.assertEqual(ack[0], 0xA2 | block)
+            block ^= 1
+        final_reply = send_apdu(chunks[-1])
+        self.assertEqual(final_reply, b"\x00")
+
+        # ReadData back (0xBD) across DESFire 0xAF continuations and compare.
+        part = send_apdu(bytes([0xBD, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]))
+        got = bytearray(part[1:])
+        while part[0] == 0xAF:
+            part = send_apdu(bytes([0xAF]))
+            got.extend(part[1:])
+        self.assertEqual(part[0], 0x00)
+        self.assertEqual(bytes(got), pattern)
+        events = session.close()
+        self.assertIn("changed 1", events)
+
     def test_reader_reads_what_its_key_opens(self):
         content = bytes(i * 7 & 0xFF for i in range(700))
         for name, key_settings in (("DES", 0x01), ("3K3DES", 0x41), ("AES", 0x81)):

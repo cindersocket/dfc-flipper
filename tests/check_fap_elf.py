@@ -304,7 +304,9 @@ def verify_app_version(
         errors.append(f"{path.name}: missing or truncated .fapmeta section")
     else:
         meta = raw[fapmeta.sh_offset : fapmeta.sh_offset + fapmeta.sh_size]
-        if meta[:4] != b"HDGR":
+        if len(meta) < 20:
+            errors.append(f"{path.name}: truncated .fapmeta payload ({len(meta)} B)")
+        elif meta[:4] != b"HDGR":
             errors.append(f"{path.name}: unexpected .fapmeta magic {meta[:4]!r}")
         else:
             packed_version = struct.unpack_from("<I", meta, 16)[0]

@@ -44,6 +44,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Ensure Python cryptography is installed
+        run: |
+          python3 -c "import cryptography" 2>/dev/null || (
+            sudo apt-get update && sudo apt-get install -y python3-cryptography
+          )
       - name: Run app and plugin tests
         run: |
           python3 -m unittest discover -s tests -p '*_test.py' -v

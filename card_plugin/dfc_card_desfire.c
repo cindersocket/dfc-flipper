@@ -50,7 +50,7 @@ static uint32_t ticks_to_ms(uint32_t ticks) {
     // Pure 32-bit math avoids linking libgcc's ~700 B 64-bit divider.
     const uint32_t seconds = ticks / freq;
     const uint32_t rem = ticks % freq;
-    if(seconds >= UINT32_MAX / 1000u) return UINT32_MAX;
+    if(seconds > UINT32_MAX / 1000u) return UINT32_MAX;
     const uint32_t rem_ms = (rem <= UINT32_MAX / 1000u) ? ((rem * 1000u) / freq) :
                                                           (rem / (freq / 1000u));
     const uint32_t base_ms = seconds * 1000u;
@@ -157,6 +157,7 @@ static void on_field_off(void* context) {
 
 DFC_COLD_CODE static bool on_select(void* context, DfcRadioIdentity* identity) {
     DfcRunningCard* card = context;
+    card->read_chain_active = false;
 #if DFC_ENABLE_TRANSACTION_TIMER
     card->has_last_tick = false;
 #endif
@@ -181,7 +182,11 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     DfcRunningCard* card = context;
     size_t length = bits / 8;
     // A short frame is a wake-up. The card drops out, and the next one finds it.
-    if(bits == 7) return false;
+    if(bits == 7) {
+        card->read_chain_active = false;
+        if(card->session->iso_dep_selected) emit_notify(card, DfcCardEventIdle);
+        return false;
+    }
     // Damage goes unanswered, and the reader asks again.
     if(bits % 8 || length < 3) return true;
     length -= 2;
@@ -258,6 +263,7 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     }
     // Before RATS nothing else keeps the card, and DESELECT lets go of it.
     if(card->session->iso_dep_selected) return true;
+    card->read_chain_active = false;
 #if DFC_ENABLE_TRANSACTION_TIMER
     card->has_last_tick = false;
 #endif

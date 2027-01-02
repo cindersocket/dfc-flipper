@@ -43,7 +43,8 @@ commands. It includes D40 DES, ISO 3DES, AES and EV2 authentication, ISO 7816
 commands, and standard, backup, value, and record files. A credential can hold
 at most 16 applications, 30 files across the card, 8 keys per application or at
 the PICC level, 4 KiB of file payload in total, 2 KiB in one file, and 1 KiB of
-key material. Its files are limited to 16 KiB.
+key material. Binary `.dfcb` files are limited to 16 KiB and streamed `.dfc`
+text files to 64 KiB.
 These are model limits; a particular credential must also fit the device's
 available heap. Compile large text credentials to `.dfcb` on the host with
 `tests/compile_dfcb.py` to leave more heap available during loading.
@@ -90,7 +91,8 @@ git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
-Run every plugin on the computer, with a small stand-in for the firmware:
+Run every plugin on the computer, with a small stand-in for the firmware
+(requires Python `cryptography` for `loopback_test.py`):
 
 ```sh
 python3 -m unittest discover -s tests -p '*_test.py'
