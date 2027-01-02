@@ -419,9 +419,12 @@ def verify_elf(
     ]
     max_exec = max(exec_sizes, default=0)
 
+    if path.name in REQUIRE_CODE2 and code2_size == 0:
+        errors.append(f"{path.name}: expected non-empty .code2 section for split load")
+    if path.name == "dfc.fap":
+        errors.extend(verify_app_version(path, raw, by_name, repo_root=repo_root))
+
     if check_budgets:
-        if path.name in REQUIRE_CODE2 and code2_size == 0:
-            errors.append(f"{path.name}: expected non-empty .code2 section for split load")
         max_exec_limit = MAX_EXEC_SECTION_BUDGETS.get(path.name)
         if max_exec_limit is not None and max_exec > max_exec_limit:
             errors.append(
@@ -432,8 +435,6 @@ def verify_elf(
             errors.append(
                 f"{path.name}: .fast.rel total {fast_rel_size} B exceeds budget {fast_rel_limit} B"
             )
-        if path.name == "dfc.fap":
-            errors.extend(verify_app_version(path, raw, by_name, repo_root=repo_root))
 
     summary = ElfSummary(
         name=path.name,

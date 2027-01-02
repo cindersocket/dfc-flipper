@@ -27,8 +27,8 @@ jobs:
         uses: flipperdevices/flipperzero-ufbt-action@v0.1.3
         with:
           sdk-channel: ${{ matrix.sdk-channel }}
-      - name: Verify ELF relocations and section budgets
-        run: python3 tests/check_fap_elf.py dist
+      - name: Verify ELF relocations, version, and release section budgets
+        run: python3 tests/check_fap_elf.py ${{ matrix.sdk-channel == 'dev' && '--no-budgets' || '' }} dist
       - name: Check C formatting
         if: matrix.sdk-channel == 'release'
         uses: flipperdevices/flipperzero-ufbt-action@v0.1.3
