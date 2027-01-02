@@ -36,6 +36,10 @@ const uint8_t* bit_buffer_get_data(const BitBuffer* buffer) {
 void bit_buffer_reset(BitBuffer* buffer) {
     buffer->bits = 0;
 }
+void bit_buffer_set_size(BitBuffer* buffer, size_t bits) {
+    assert((bits + 7) / 8 <= buffer->capacity);
+    buffer->bits = bits;
+}
 void bit_buffer_copy_bytes(BitBuffer* buffer, const uint8_t* data, size_t length) {
     bit_buffer_copy_bits(buffer, data, length * 8);
 }

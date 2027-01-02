@@ -16,13 +16,15 @@
 
 #define TAG "DfcReader"
 
-// Longest frame either way, and how much of a file one command asks for.
+// Longest RX frame, TX command frame, and file read chunk.
 #define FRAME_MAX            256
+#define TX_FRAME_MAX         64
 #define READ_CHUNK           256
 // Where the access rights of a file hold these two
 #define READ_RIGHT           12
 #define READ_AND_WRITE_RIGHT 4
 _Static_assert(READ_CHUNK <= DFC_READER_MAX_RESPONSE, "the reader must hold a whole chunk");
+_Static_assert(TX_FRAME_MAX <= DFC_READER_MAX_COMMAND, "the reader must hold a TX frame");
 
 // The core's emulator reports here. The reader runs none of it.
 void dfc_port_notify(void* context, DfcEvent event) {
@@ -52,14 +54,14 @@ static bool run(Reader* reader, DfcReaderStatus begun) {
     const uint8_t* answer = NULL;
     size_t answer_length = 0;
     // Lives on the 8 KB NfcWorker stack rather than Reader heap.
-    uint8_t frame[FRAME_MAX];
+    uint8_t frame[TX_FRAME_MAX];
     while(status == DfcReaderOk || status == DfcReaderPending) {
         size_t length = 0;
-        status =
-            dfc_reader_step(&reader->exchange, answer, answer_length, frame, FRAME_MAX, &length);
+        status = dfc_reader_step(
+            &reader->exchange, answer, answer_length, frame, sizeof(frame), &length);
         if(status != DfcReaderPending) break;
         bit_buffer_copy_bytes(reader->tx, frame, length);
-        bit_buffer_reset(reader->rx);
+        bit_buffer_set_size(reader->rx, 0);
         const Iso14443_4aError error =
             iso14443_4a_poller_send_block(reader->poller, reader->tx, reader->rx);
         if(error != Iso14443_4aErrorNone) {
@@ -150,13 +152,17 @@ static uint8_t read_mode(const DfcFile* file, uint8_t key_number) {
 }
 
 typedef struct {
-    size_t file_index;
-    size_t offset;
-    uint32_t size;
+    uint8_t file_index;
+    uint16_t offset;
+    uint16_t size;
 } StagedFile;
+_Static_assert(DFC_MAX_FILES <= UINT8_MAX, "StagedFile.file_index must fit DFC_MAX_FILES");
+_Static_assert(DFC_FILE_POOL_SIZE <= UINT16_MAX, "StagedFile.offset must fit DFC_FILE_POOL_SIZE");
+_Static_assert(DFC_MAX_FILE_DATA <= UINT16_MAX, "StagedFile.size must fit DFC_MAX_FILE_DATA");
 
 static bool read_file_into(
     Reader* reader,
+    DfcCommand* cmd,
     const DfcFile* file,
     uint8_t key_number,
     uint8_t* dst,
@@ -164,10 +170,9 @@ static bool read_file_into(
     const uint8_t mode = read_mode(file, key_number);
     for(uint32_t offset = 0; offset < size;) {
         const uint32_t wanted = MIN(size - offset, (uint32_t)READ_CHUNK);
-        DfcCommand read;
         size_t length = 0;
-        if(dfc_command_read_data(&read, file->number, offset, wanted) != DfcCommandOk ||
-           !command(reader, &read, mode))
+        if(dfc_command_read_data(cmd, file->number, offset, wanted) != DfcCommandOk ||
+           !command(reader, cmd, mode))
             return false;
         const uint8_t* data = dfc_reader_result_data(&reader->exchange, &length);
         if(!data || length != wanted) return false;
@@ -211,11 +216,7 @@ static bool read_application(
         return false;
     }
 
-    DfcCommand select;
-    if(dfc_command_select_application(&select, app->aid, NULL) != DfcCommandOk ||
-       !command(reader, &select, DFC_COMM_PLAIN) || !authenticate(reader, credential, 0))
-        return false;
-
+    // Reserve staging buffers before RF commands so low heap fails immediately.
     StagedFile* staged_files = file_count ? dfc_try_alloc(file_count * sizeof(StagedFile)) : NULL;
     uint8_t* staged_data = total_bytes ? dfc_try_alloc(total_bytes) : NULL;
     if((file_count && !staged_files) || (total_bytes && !staged_data)) {
@@ -224,21 +225,24 @@ static bool read_application(
         return false;
     }
 
+    DfcCommand cmd;
+    bool ok = dfc_command_select_application(&cmd, app->aid, NULL) == DfcCommandOk &&
+              command(reader, &cmd, DFC_COMM_PLAIN) && authenticate(reader, credential, 0);
+
     size_t staged_index = 0;
     size_t staged_offset = 0;
-    bool ok = true;
     for(size_t i = 0; i < credential->num_files && ok; i++) {
         const DfcFile* file = &credential->files[i];
         if(file->app_index != 0 || !dfc_file_type_is_data(file->type)) continue;
         uint32_t size = 0;
         dfc_file_get_declared_size(file, &size);
         staged_files[staged_index++] = (StagedFile){
-            .file_index = i,
-            .offset = staged_offset,
-            .size = size,
+            .file_index = (uint8_t)i,
+            .offset = (uint16_t)staged_offset,
+            .size = (uint16_t)size,
         };
         if(size && staged_data)
-            ok = read_file_into(reader, file, 0, staged_data + staged_offset, size);
+            ok = read_file_into(reader, &cmd, file, 0, staged_data + staged_offset, size);
         staged_offset += size;
     }
 
@@ -281,9 +285,13 @@ static bool read_card(
     size_t uid_len) {
     Reader* reader = dfc_try_alloc(sizeof(Reader));
     if(!reader) return false;
+    if(memmgr_heap_get_max_free_block() < 1024u) {
+        dfc_discard(reader, sizeof(*reader));
+        return false;
+    }
     memset(reader, 0, sizeof(*reader));
     reader->poller = poller;
-    reader->tx = bit_buffer_alloc(FRAME_MAX);
+    reader->tx = bit_buffer_alloc(TX_FRAME_MAX);
     reader->rx = bit_buffer_alloc(FRAME_MAX);
     dfc_reader_session_init(&reader->session);
     const bool ok = read_application(reader, credential, uid, uid_len);
@@ -338,6 +346,10 @@ static DfcRunningCard* card_start(
     card->credential = model;
     card->notify = notify;
     card->notify_context = context;
+    if(memmgr_heap_get_max_free_block() < 3072u) {
+        dfc_discard(card, sizeof(*card));
+        return NULL;
+    }
     card->poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_4a);
     if(!card->poller) {
         dfc_discard(card, sizeof(*card));

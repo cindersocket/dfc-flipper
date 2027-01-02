@@ -14,6 +14,10 @@ dfc_core_plugin = dfc_package["dfc_core_plugin"]
 DFC_CARD_CDEFINES = [
     ("DFC_ENABLE_STORAGE_8K", "0"),
     ("TC_AES_WIDE_OPS", "1"),
+    ("TC_CRC_ENABLE_16", "0"),
+    ("TC_AES_ENABLE_ECB_DECRYPT", "0"),
+    ("TC_DES_ENABLE_CBC_ENCRYPT_INVERSE", "0"),
+    ("TC_DES_ENABLE_CBC_DECRYPT_INVERSE", "0"),
     ("DFC_PORT_RANDOM_NO_RETRY", "1"),
     # Debug instrumentation (set to 0 for release). DFC_DEBUG_APDU logs RX/TX
     # frames + EV2 state; DFC_DEBUG_SAVE dumps credential fields before a save;
@@ -128,7 +132,18 @@ ENGINE_SOURCES = [
     "port/*.c",
 ]
 READER_SOURCES = ["reader_plugin/*.c", "port/*.c"]
-READER = [("DFC_ENABLE_READER", "1")]
+READER = [
+    ("DFC_ENABLE_READER", "1"),
+    # Flipper's reader only sends native SelectApplication, Authenticate*, and
+    # 256 B ReadData chunks (<= 33 B command, <= 288 B enciphered response).
+    ("DFC_READER_MAX_COMMAND", "64"),
+    ("DFC_READER_MAX_RESPONSE", "304"),
+    # The reader is the PCD (no card-side FWT deadline); constant-time S-boxes
+    # avoid embedding lookup tables in reader plugin SRAM.
+    ("TC_AES_SBOX_MODE", "TC_AES_SBOX_MODE_CONSTANT_TIME"),
+    ("TC_DES_SBOX_MODE", "TC_DES_SBOX_MODE_CONSTANT_TIME"),
+    ("TC_AES_WIDE_OPS", "0"),
+]
 TEXT_SOURCES = ["text_plugin/*.c", "port/dfc_port_flipper.c"]
 TEXT_IMPORT = [("DFC_TEXT_IMPORT_PLUGIN", "1")]
 TEXT_EXPORT = [("DFC_TEXT_EXPORT_PLUGIN", "1")]
@@ -167,6 +182,14 @@ for appid, core, plugin_sources, more_cdefines in (
     merged.update(LOOPBACK if core in ("desfire_engine", "desfire_reader") else [])
     if USE_UNITY and core == "desfire_engine":
         merged["DFC_BYTEBUF_IN_UNITY"] = "1"
+        plugin_libraries[0].cflags = list(plugin_libraries[0].cflags) + [
+            "-fno-jump-tables",
+            "-fno-partial-inlining",
+        ]
+    elif USE_UNITY and plugin_libraries:
+        plugin_libraries[0].cflags = list(plugin_libraries[0].cflags) + [
+            "-fno-partial-inlining",
+        ]
     App(
         appid=appid,
         apptype=FlipperAppType.PLUGIN,

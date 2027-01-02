@@ -13,9 +13,12 @@
 #include <tiny_crypto/config_des.h>
 
 // The library's default ciphers compute their S-boxes. On the WB55 a long enciphered read
-// then starts far later than a reader waits, so a build without the tables must not ship.
+// then starts far later than a reader waits, so card emulator builds without the tables
+// must not ship. Reader plugins act as the PCD (no FWT deadline) and may use compact S-boxes.
+#if DFC_ENABLE_EMULATOR && !DFC_ENABLE_READER
 #if TC_AES_SBOX_MODE != TC_AES_SBOX_MODE_FAST || TC_DES_SBOX_MODE != TC_DES_SBOX_MODE_FAST
 #error "Build dfc-flipper with the FAST AES and DES S-box modes"
+#endif
 #endif
 
 bool dfc_random_fill(uint8_t* buf, size_t len) {

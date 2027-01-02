@@ -1085,6 +1085,10 @@ void bit_buffer_copy_bytes(BitBuffer* buffer, const uint8_t* data, size_t length
 void bit_buffer_reset(BitBuffer* buffer) {
     buffer->bits = 0;
 }
+void bit_buffer_set_size(BitBuffer* buffer, size_t bits) {
+    furi_check((bits + 7) / 8 <= buffer->capacity);
+    buffer->bits = bits;
+}
 size_t bit_buffer_get_size(const BitBuffer* buffer) {
     return buffer->bits;
 }

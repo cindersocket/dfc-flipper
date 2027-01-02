@@ -54,14 +54,17 @@ class BuildTests(unittest.TestCase):
         return found
 
     def test_every_app_uses_the_table_ciphers(self):
-        # The computed S-boxes, the library's default, are too slow to answer a long
-        # enciphered read in time.
+        # The computed S-boxes, the library's default, are too slow for the card
+        # emulator to answer a long enciphered read inside the reader's FWT.
+        # Reader plugins act as the PCD (no card-side FWT deadline) and use
+        # constant-time S-boxes to save SRAM.
         for name, app in apps().items():
+            expected_suffix = "CONSTANT_TIME" if name.startswith("dfc_reader") else "FAST"
             for cipher in ("AES", "DES"):
                 with self.subTest(app=name, cipher=cipher):
                     mode = f"TC_{cipher}_SBOX_MODE"
                     values = [value for key, value in app.cdefines if key == mode]
-                    self.assertEqual(values, [f"{mode}_FAST"])
+                    self.assertEqual(values, [f"{mode}_{expected_suffix}"])
 
     def test_device_manifest_enables_unity_and_optimizations(self):
         device = self._device_apps()
@@ -72,7 +75,8 @@ class BuildTests(unittest.TestCase):
                 continue
             defines = dict(app.cdefines)
             with self.subTest(plugin=name):
-                self.assertEqual(defines.get("TC_AES_WIDE_OPS"), "1")
+                expected_wide = "0" if name.startswith("dfc_reader") else "1"
+                self.assertEqual(defines.get("TC_AES_WIDE_OPS"), expected_wide)
                 self.assertEqual(defines.get("DFC_PORT_RANDOM_NO_RETRY"), "1")
                 core_lib = app.fap_private_libs[0]
                 self.assertEqual(len(core_lib.sources), 1)
