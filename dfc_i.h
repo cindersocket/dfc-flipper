@@ -26,8 +26,14 @@
 
 // Shown on the About screen. Keep DFC_VERSION in step with fap_version in
 // application.fam, and DFC_REPO_URL with fap_weburl (and the QR image, which is
-// generated from this URL: see images/RepoQr.png).
-#define DFC_VERSION  "1.1.1"
+// generated from this URL: see images/RepoQr.png). On ufbt/fbt builds,
+// FAP_VERSION is injected from application.fam; the fallback below is checked
+// against application.fam by tests/plugin_test.py and tests/check_fap_elf.py.
+#ifdef FAP_VERSION
+#define DFC_VERSION FAP_VERSION
+#else
+#define DFC_VERSION "2.0.0"
+#endif
 #define DFC_REPO_URL "https://github.com/cindersocket/dfc-flipper"
 
 enum DfcCustomEvent {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pm3_trace_to_vec.py -- offline converter: Proxmark3 .trace -> lib/core .vec
+pm3_trace_to_vec.py -- offline converter: Proxmark3 .trace -> dfc-core .vec
 
 Companion to tools/pm3_capture_vectors.lua. That script drives a *real* DESFire
 card through a full command lifecycle and saves, per run:
@@ -12,7 +12,7 @@ card through a full command lifecycle and saves, per run:
 
 This converter reads run<N>.trace (plus run<N>.json for the keys), rebuilds the
 ISO14443-4 (ISO-DEP) native DESFire exchanges, and emits a .vec file in the exact
-grammar the lib/core conformance runner replays:
+grammar the dfc-core conformance runner replays:
 
     exchange native-apdu <cmd-inf-hex> => <resp-inf-hex>
 
@@ -873,7 +873,7 @@ def convert_one(trace_path: Path, args, keyring_cli: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description="Convert pm3 .trace captures to lib/core .vec vectors")
+    ap = argparse.ArgumentParser(description="Convert pm3 .trace captures to dfc-core .vec vectors")
     ap.add_argument("input", nargs="?", help="a run*.trace file or a directory of them")
     ap.add_argument("--out", help="output directory (default: beside each .trace)")
     ap.add_argument("--manifest", help="override manifest JSON (default: <trace>.json)")

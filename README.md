@@ -42,7 +42,7 @@ The DESFire plugin uses the full EV3 core profile, including EV1 and EV2
 commands. It includes D40 DES, ISO 3DES, AES and EV2 authentication, ISO 7816
 commands, and standard, backup, value, and record files. A credential can hold
 at most 16 applications, 30 files across the card, 8 keys per application or at
-the PICC level, 4 KiB of file payload in total, 1 KiB in one file, and 1 KiB of
+the PICC level, 4 KiB of file payload in total, 2 KiB in one file, and 1 KiB of
 key material. Its files are limited to 16 KiB.
 These are model limits; a particular credential must also fit the device's
 available heap. Compile large text credentials to `.dfcb` on the host with
@@ -139,16 +139,18 @@ open card. Everything that knows DESFire is in a plugin, packed into the app by
 | Plugin | Job | Code and constants |
 | --- | --- | --- |
 | (the app) | Files, screens, choice of plugin | 17 KB |
-| `dfc_codec_desfire_ev1`, `dfc_codec_desfire`, `dfc_codec_desfire_full` | `.dfcb` bytes to the card in memory and back | 13, 17, 20 KB |
-| `dfc_card_desfire_ev1`, `dfc_card_desfire`, `dfc_card_desfire_full` | Emulation: native, wrapped and ISO 7816 commands | 57, 72, 87 KB |
-| `dfc_text_import`, `dfc_text_export` | `.dfc` text to `.dfcb` bytes and back | 22, 18 KB |
-| `dfc_reader_ev1`, `dfc_reader`, `dfc_reader_full` | Reads a card with the keys of a loaded credential | 23, 27, 27 KB |
+| `dfc_codec_desfire_ev1`, `dfc_codec_desfire`, `dfc_codec_desfire_full` | `.dfcb` bytes to the card in memory and back | 13, 13, 19 KB |
+| `dfc_card_desfire_ev1`, `dfc_card_desfire`, `dfc_card_desfire_full` | Emulation: native, wrapped and ISO 7816 commands (split `.text` + `.code2`) | 52, 62, 81 KB |
+| `dfc_text_import`, `dfc_text_export` | `.dfc` text to `.dfcb` bytes and back (standard profile) | 18, 15 KB |
+| `dfc_text_import_full`, `dfc_text_export_full` | `.dfc` text fallback for full-profile features | 25, 22 KB |
+| `dfc_reader_ev1`, `dfc_reader`, `dfc_reader_full` | Reads a card with the keys of a loaded credential | 18, 21, 22 KB |
 
 A codec is loaded while a file is opened or saved, and an engine only while the
 card is emulated. Between the two, the card is 8 to 9.4 KB of memory and no
 plugin is loaded. The radio's worker is started for emulation and stopped after
-it, and the file picker is released before a credential is loaded. This leaves
-their memory available when loading or saving text.
+it, and UI views (`Submenu`, `Widget`, `TextInput`, `FileBrowser`) are allocated
+only while their scene is open. This leaves contiguous heap available when
+loading plugins or saving text.
 
 The card code comes in three builds, and a card gets the smallest that takes
 it:
@@ -156,11 +158,15 @@ it:
 | Build | For | Memory of a card |
 | --- | --- | --- |
 | `_ev1` | An EV1 card | 7.9 KB |
-| (no suffix) | EV2 and EV3 with proximity check, key sets and transaction timer | 8.5 KB |
-| `_full` | A card that also has a transaction MAC, secure dynamic messaging, a static signature, a virtual card or delegated applications | 9.4 KB |
+| (no suffix) | EV2 and EV3 with proximity check and transaction timer | 8.5 KB |
+| `_full` | A card that also has key sets, a transaction MAC, secure dynamic messaging, a static signature, a virtual card or delegated applications | 9.4 KB |
 
-The `_full` build has not run on a Flipper yet. Its cards load from `.dfcb`
-files only, because the text plugins are of the middle build.
+All three builds support both `.dfc` and `.dfcb` files: standard credentials
+use `dfc_text_import` / `dfc_text_export`, and full-profile credentials fall
+back on demand to `dfc_text_import_full` / `dfc_text_export_full`. Engine
+plugins split cold paths into `.code2` so the largest single contiguous
+allocation stays at 31, 39, and 48 KB respectively, allowing `_ev1`, standard,
+and `_full` emulation to run on Flipper Zero hardware.
 
 `dfc_card_plugin.h` is all a card plugin shares with the app. The codec and the
 engine of one build pass the card as memory, and refuse one that another build

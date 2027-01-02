@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -264,7 +265,73 @@ def _verify_fast_rel(
         errors.append(f"{sec.name}: {len(data) - pos} unexpected trailing bytes")
 
 
-def verify_elf(path: Path, check_budgets: bool = True) -> tuple[ElfSummary, list[str]]:
+SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+FAP_VERSION_RE = re.compile(r'fap_version\s*=\s*"([^"]+)"')
+DFC_VERSION_RE = re.compile(r'#define\s+DFC_VERSION\s+"([^"]+)"')
+
+
+def verify_app_version(
+    path: Path, raw: bytes, by_name: dict[str, Section], repo_root: Path | None = None
+) -> list[str]:
+    """Verify dfc.fap .fapmeta and About .rodata match application.fam and dfc_i.h."""
+    root = repo_root if repo_root is not None else Path(__file__).resolve().parents[1]
+    manifest_path = root / "application.fam"
+    header_path = root / "dfc_i.h"
+    if not manifest_path.is_file() or not header_path.is_file():
+        return []
+
+    errors: list[str] = []
+    manifest_match = FAP_VERSION_RE.search(manifest_path.read_text(encoding="utf-8"))
+    if not manifest_match:
+        return [f"{path.name}: could not parse fap_version from {manifest_path}"]
+    expected = manifest_match.group(1)
+    semver = SEMVER_RE.match(expected)
+    if not semver:
+        return [f"{path.name}: fap_version '{expected}' is not SemVer MAJOR.MINOR.PATCH"]
+    major, minor, _patch = (int(semver.group(1)), int(semver.group(2)), int(semver.group(3)))
+
+    header_match = DFC_VERSION_RE.search(header_path.read_text(encoding="utf-8"))
+    if not header_match:
+        errors.append(f"{path.name}: could not parse DFC_VERSION from {header_path}")
+    elif header_match.group(1) != expected:
+        errors.append(
+            f"{path.name}: dfc_i.h DFC_VERSION '{header_match.group(1)}' != "
+            f"application.fam fap_version '{expected}'"
+        )
+
+    fapmeta = by_name.get(".fapmeta")
+    if fapmeta is None or fapmeta.sh_size < 20:
+        errors.append(f"{path.name}: missing or truncated .fapmeta section")
+    else:
+        meta = raw[fapmeta.sh_offset : fapmeta.sh_offset + fapmeta.sh_size]
+        if meta[:4] != b"HDGR":
+            errors.append(f"{path.name}: unexpected .fapmeta magic {meta[:4]!r}")
+        else:
+            packed_version = struct.unpack_from("<I", meta, 16)[0]
+            got_major = (packed_version >> 16) & 0xFFFF
+            got_minor = packed_version & 0xFFFF
+            if (got_major, got_minor) != (major & 0xFFFF, minor & 0xFFFF):
+                errors.append(
+                    f"{path.name}: .fapmeta app_version {got_major}.{got_minor} != "
+                    f"application.fam {major}.{minor}"
+                )
+
+    rodata = b"".join(
+        raw[sec.sh_offset : sec.sh_offset + sec.sh_size]
+        for sec in by_name.values()
+        if sec.name == ".rodata" or sec.name.startswith(".rodata.")
+    )
+    about_title = f"DFC {expected}\x00".encode("ascii")
+    if about_title not in rodata:
+        errors.append(
+            f"{path.name}: About title 'DFC {expected}' not found in .rodata"
+        )
+    return errors
+
+
+def verify_elf(
+    path: Path, check_budgets: bool = True, repo_root: Path | None = None
+) -> tuple[ElfSummary, list[str]]:
     """Inspect one Flipper .fap or .fal binary and return `(summary, errors)`."""
     raw = path.read_bytes()
     sections = _parse_sections(raw)
@@ -363,6 +430,8 @@ def verify_elf(path: Path, check_budgets: bool = True) -> tuple[ElfSummary, list
             errors.append(
                 f"{path.name}: .fast.rel total {fast_rel_size} B exceeds budget {fast_rel_limit} B"
             )
+        if path.name == "dfc.fap":
+            errors.extend(verify_app_version(path, raw, by_name, repo_root=repo_root))
 
     summary = ElfSummary(
         name=path.name,

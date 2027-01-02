@@ -5,7 +5,7 @@
   -------
   Drive a *real* DESFire card through the full command lifecycle and capture,
   over several runs, everything needed to replay the exchange OFFLINE against
-  the DFC emulator (lib/core) as .vec vectors:
+  the DFC emulator (dfc-core) as .vec vectors:
 
     - secure-channel authentication (per key),
     - ChangeKey (PICC and application),
@@ -38,7 +38,7 @@
 
   Offline step (companion, run on a workstation, NOT here):
     tools/pm3_trace_to_vec.py decrypts run<N>.trace with CONFIG.* keys and emits
-    lib/core/tests/vectors/.../hardware_*_run<N>.vec using inject-random +
+    dfc-core/tests/vectors/.../hardware_*_run<N>.vec using inject-random +
     exchange native-apdu, matching the existing hardware_genuine_*.vec format.
 
   IMPORTANT: Iceman `hf mfdes` sub-command flags vary between client versions.

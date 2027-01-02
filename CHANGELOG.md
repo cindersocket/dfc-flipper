@@ -1,35 +1,41 @@
-Unreleased:
+v2.0.0:
 
-- A development build (`DFC_LOOPBACK=1`) drives the emulated card over the USB CLI
-  without a radio: card type, credentials, APDUs, native commands, raw frames and the
-  time of each exchange. A normal build leaves it out.
-- Say so when a file holds a MIFARE card other than DESFire.
-- Load the card code as plugins. The app itself went from about 100 KB of memory
-  to 17 KB. A small plugin reads and writes the file, and the emulator is loaded
-  only while a card is on air: 57 KB for an EV1 card, 72 KB for EV2 and EV3. An
-  open card that is not emulated costs 8 to 9 KB.
-- Start the radio only for emulation.
-- Open cards with a transaction MAC, secure dynamic messaging, a static signature,
-  a virtual card or delegated applications from `.dfcb` files, with a larger build
-  of the emulator (87 KB). Not yet tried on a device.
-- Offer to save after any write of a reader, also one that put back what was there.
-- Answer every ISO 7816 command the engine knows, not only SELECT. Commands that
-  follow the reader's own framing reach the engine unchanged.
-- Read and write format version 8. Older files load and are saved as version 8. An
-  unknown card, a newer version, a missing plugin and a lack of memory each have
-  their own message.
-- Write a file completely before it replaces the old one, and never replace another
-  file than the one that was loaded.
-- Read a real card with the core's reader. 3K3DES keys and files longer than one
-  frame now work. **Read Card** in the menu of an open card fills that card from a
-  real one that its keys open. A read that fails leaves the card as it was.
-- Choose the credential type of a new card from the main menu, where **Load** opens a
-  saved one. Both lead to the same menu, which can now save as well.
-- Limit saved card names to the credential model's 32-character capacity.
-- Treat loaded card names as literal text instead of printf format strings.
-- Reject invalid buffer capacities and handle reader, listener, and secure-session allocation failures.
-- Clear credential keys and reader session keys before releasing their memory.
-- Update dfc-core and tiny-crypto-c.
+- Load card codecs, emulators, readers, and text converters as mutually
+  exclusive embedded `.fal` plugins so `dfc.fap` stays at ~17 KB while an open
+  card holds only 8 to 9.4 KB of model memory between operations.
+- Split engine plugin cold paths into `.code2`, compile engine/reader plugins
+  as unity translation units, allocate UI views and the NFC radio worker on
+  demand, and remove the TX BitBuffer allocation on device so `_ev1` (52 KB),
+  standard (62 KB), and `_full` (81 KB) emulators all run cleanly on Flipper
+  Zero hardware with higher contiguous free heap and lower RF response latency.
+- Support full-profile EV2/EV3 cards (key sets, transaction MAC, secure dynamic
+  messaging, static signature, virtual card, delegated applications) in both
+  `.dfcb` and `.dfc` text formats via on-demand `dfc_text_import_full` and
+  `dfc_text_export_full` fallback plugins.
+- Drive the DESFire transaction timer on device from `furi_get_tick()` deltas,
+  dropping activation and rolling back uncommitted writes on timeout.
+- Clamp outgoing ISO-DEP I-blocks to 64 B (`FSDI=5`) after RATS so large
+  `READ_DATA_ISO` / `READ_RECORDS_ISO` replies stay within Flipper's 10 ms
+  ST25R3916 TX timeout.
+- Add a development USB CLI loopback build (`DFC_LOOPBACK=1`) for driving card
+  types, credentials, APDUs, native commands, raw frames, and timings without a
+  radio (left out of release builds).
+- Answer all ISO 7816 commands supported by `dfc-core`, not only SELECT, and
+  report non-DESFire MIFARE files distinctly.
+- Read and write credential format version 8 (older versions load and save as
+  version 8) with distinct error messages for unknown cards, newer versions,
+  missing plugins, and out-of-memory conditions.
+- Write files atomically before replacing the original loaded file.
+- Replace the legacy reader with `dfc-core`'s portable reader (`dfc_reader*.fal`)
+  supporting 3K3DES keys, multi-frame reads, and **Read Card** in the saved
+  card menu (leaving the open card untouched on failure).
+- Offer **Credential Type** and **Load** from the main menu, with unified save,
+  save-copy, delete, and dirty-card save prompts.
+- Enforce credential name limits, copy loaded card names as literal strings,
+  validate allocation and buffer-capacity boundaries, and securely wipe keys
+  and session buffers before freeing.
+- Update submodules to `dfc-core` `flipper-v2.3.0` and `tiny-crypto-c`
+  `flipper-v5.0.0`.
 
 v1.1.1:
 

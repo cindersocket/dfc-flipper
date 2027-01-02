@@ -165,6 +165,8 @@ def _build_minimal_arm_elf(
     sym_type: int,
     rel_type: int,
     fast_rel_bytes: bytes | None = None,
+    rodata_bytes: bytes | None = None,
+    fapmeta_bytes: bytes | None = None,
 ) -> bytes:
     """Construct a minimal 32-bit little-endian ARM ELF with .text, .code2, .rel.text."""
     text = b"\x00\xf0\x00\xf8"  # placeholder Thumb BL
@@ -175,9 +177,16 @@ def _build_minimal_arm_elf(
     symtab += struct.pack("<IIIBBH", 1, sym_value, 4, sym_type & 0x0F, 0, 2)
     rel_text = struct.pack("<II", 0, (1 << 8) | (rel_type & 0xFF))
 
-    shstr_names = [b"", b".text", b".code2", b".strtab", b".symtab", b".rel.text", b".shstrtab"]
+    extra_sections: list[tuple[bytes, int, int, bytes]] = []
     if fast_rel_bytes is not None:
-        shstr_names.append(b".fast.rel.text")
+        extra_sections.append((b".fast.rel.text", 1, 0, fast_rel_bytes))
+    if rodata_bytes is not None:
+        extra_sections.append((b".rodata", 1, 0x2, rodata_bytes))
+    if fapmeta_bytes is not None:
+        extra_sections.append((b".fapmeta", 1, 0, fapmeta_bytes))
+
+    shstr_names = [b"", b".text", b".code2", b".strtab", b".symtab", b".rel.text", b".shstrtab"]
+    shstr_names.extend(name for name, _, _, _ in extra_sections)
     shstr = b""
     name_offsets = []
     for name in shstr_names:
@@ -185,8 +194,7 @@ def _build_minimal_arm_elf(
         shstr += name + b"\x00"
 
     payloads = [b"", text, code2, strtab, symtab, rel_text, shstr]
-    if fast_rel_bytes is not None:
-        payloads.append(fast_rel_bytes)
+    payloads.extend(data for _, _, _, data in extra_sections)
 
     body = bytearray(52)  # ELF header placeholder
     offsets = []
@@ -204,10 +212,8 @@ def _build_minimal_arm_elf(
         (name_offsets[5], 9, 0x40, 0, offsets[5], len(rel_text), 4, 1, 4, 8),
         (name_offsets[6], 3, 0, 0, offsets[6], len(shstr), 0, 0, 1, 0),
     ]
-    if fast_rel_bytes is not None:
-        shdrs.append(
-            (name_offsets[7], 1, 0, 0, offsets[7], len(fast_rel_bytes), 0, 0, 1, 0)
-        )
+    for idx, (_name, sh_type, sh_flags, data) in enumerate(extra_sections, start=7):
+        shdrs.append((name_offsets[idx], sh_type, sh_flags, 0, offsets[idx], len(data), 0, 0, 1, 0))
     for sh in shdrs:
         body.extend(struct.pack("<IIIIIIIIII", *sh))
 
@@ -273,6 +279,57 @@ class CheckFapElfTests(unittest.TestCase):
             )
             _, errors = checker.verify_elf(fast_elf, check_budgets=False)
             self.assertTrue(any("would emit ARM BLX" in e for e in errors), errors)
+
+    def test_version_gate_accepts_match_and_rejects_mismatch(self):
+        checker = _load_check_fap_elf()
+        with tempfile.TemporaryDirectory(prefix="dfc-ver-") as tmp:
+            root = Path(tmp)
+            (root / "application.fam").write_text('App(appid="dfc", fap_version="2.0.0")\n')
+            (root / "dfc_i.h").write_text('#define DFC_VERSION "2.0.0"\n')
+
+            def make_fapmeta(major: int, minor: int) -> bytes:
+                return struct.pack(
+                    "<4sIIhhI32s?32s",
+                    b"HDGR",
+                    1,
+                    (88 << 16) | 2,
+                    7,
+                    5120,
+                    (major << 16) | minor,
+                    b"DFC",
+                    False,
+                    b"",
+                )
+
+            good = root / "dfc.fap"
+            good.write_bytes(
+                _build_minimal_arm_elf(
+                    sym_value=1,
+                    sym_type=2,
+                    rel_type=10,
+                    rodata_bytes=b"DFC 2.0.0\x00",
+                    fapmeta_bytes=make_fapmeta(2, 0),
+                )
+            )
+            _, errors = checker.verify_elf(good, check_budgets=True, repo_root=root)
+            self.assertEqual(errors, [])
+
+            # Mismatched .fapmeta version and stale About .rodata title must fail.
+            bad = root / "dfc.fap"
+            bad.write_bytes(
+                _build_minimal_arm_elf(
+                    sym_value=1,
+                    sym_type=2,
+                    rel_type=10,
+                    rodata_bytes=b"DFC 1.1.1\x00",
+                    fapmeta_bytes=make_fapmeta(1, 1),
+                )
+            )
+            (root / "dfc_i.h").write_text('#define DFC_VERSION "1.1.1"\n')
+            _, errors = checker.verify_elf(bad, check_budgets=True, repo_root=root)
+            self.assertTrue(any("dfc_i.h DFC_VERSION" in e for e in errors), errors)
+            self.assertTrue(any(".fapmeta app_version" in e for e in errors), errors)
+            self.assertTrue(any("About title" in e for e in errors), errors)
 
 
 class CheckCryptoPinTests(unittest.TestCase):

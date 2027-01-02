@@ -99,7 +99,7 @@ App(
     stack_size=5 * 1024,
     fap_category="NFC",
     # Optional values
-    fap_version="1.1.1",
+    fap_version="2.0.0",
     fap_icon="dfc.png",  # 10x10 1-bit PNG
     fap_description="DFC: reader/emulator for compatible NFC credentials",
     fap_author="CinderSocket",

@@ -97,6 +97,28 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(dict(device[slim].cdefines).get("DFC_ENABLE_KEY_SETS"), "0")
             self.assertNotEqual(dict(device[full].cdefines).get("DFC_ENABLE_KEY_SETS"), "0")
 
+    def test_version_is_semver_and_consistent(self):
+        app = self._device_apps()["dfc"]
+        version = app.fap_version
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$", "fap_version must be SemVer MAJOR.MINOR.PATCH")
+
+        header = (ROOT / "dfc_i.h").read_text(encoding="utf-8")
+        version_match = re.search(r'#define\s+DFC_VERSION\s+"([^"]+)"', header)
+        self.assertIsNotNone(version_match, "dfc_i.h must define string fallback DFC_VERSION")
+        self.assertEqual(version_match.group(1), version)
+
+        url_match = re.search(r'#define\s+DFC_REPO_URL\s+"([^"]+)"', header)
+        self.assertIsNotNone(url_match, "dfc_i.h must define DFC_REPO_URL")
+        self.assertEqual(url_match.group(1), app.fap_weburl)
+
+        about_src = (ROOT / "scenes/dfc_scene_about.c").read_text(encoding="utf-8")
+        self.assertIn('"DFC " DFC_VERSION', about_src)
+
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        heading_match = re.search(r"^v(\d+\.\d+(?:\.\d+)?):$", changelog, re.MULTILINE)
+        self.assertIsNotNone(heading_match, "CHANGELOG.md must contain a versioned heading")
+        self.assertEqual(heading_match.group(1), version)
+
 
 class PluginTests(unittest.TestCase):
     @classmethod
