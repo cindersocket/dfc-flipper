@@ -1,28 +1,15 @@
 #include "../dfc_i.h"
 #include <dolphin/dolphin.h>
 
-#define TAG "DfcSceneReadCardSuccess"
-
-void dfc_scene_read_success_widget_callback(GuiButtonType result, InputType type, void* context) {
-    furi_assert(context);
-    Dfc* dfc = context;
-
-    if(type == InputTypeShort) {
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, result);
-    }
-}
-
 void dfc_scene_read_success_on_enter(void* context) {
     Dfc* dfc = context;
     Widget* widget = dfc_widget_take(dfc);
 
     dolphin_deed(DolphinDeedNfcReadSuccess);
 
-    widget_add_button_element(
-        widget, GuiButtonTypeLeft, "Save", dfc_scene_read_success_widget_callback, dfc);
+    widget_add_button_element(widget, GuiButtonTypeLeft, "Save", dfc_widget_callback, dfc);
 
-    widget_add_button_element(
-        widget, GuiButtonTypeRight, "Emulate", dfc_scene_read_success_widget_callback, dfc);
+    widget_add_button_element(widget, GuiButtonTypeRight, "Emulate", dfc_widget_callback, dfc);
 
     const DfcCardDescription* card = &dfc->card.description;
     widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Card Read");

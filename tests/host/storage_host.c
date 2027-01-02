@@ -269,7 +269,7 @@ static void test_save(void) {
 }
 
 int main(void) {
-    dfc_credential_storage_init();
+    dfc_credential_storage_init(false);
     test_read();
     test_save();
     dfc_credential_storage_deinit();

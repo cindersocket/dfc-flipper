@@ -1,13 +1,6 @@
 #include "../dfc_i.h"
 #include "../dfc_credential_storage.h"
 
-void dfc_scene_delete_widget_callback(GuiButtonType result, InputType type, void* context) {
-    Dfc* dfc = context;
-    if(type == InputTypeShort) {
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, result);
-    }
-}
-
 void dfc_scene_delete_on_enter(void* context) {
     Dfc* dfc = context;
     Widget* widget = dfc_widget_take(dfc);
@@ -16,10 +9,8 @@ void dfc_scene_delete_on_enter(void* context) {
     char temp_str[sizeof("\e#Delete ?\e#") + DFC_FILE_NAME_MAX_LENGTH];
     snprintf(temp_str, sizeof(temp_str), "\e#Delete %s?\e#", dfc->credential_name);
     widget_add_text_box_element(widget, 0, 0, 128, 23, AlignCenter, AlignCenter, temp_str, false);
-    widget_add_button_element(
-        widget, GuiButtonTypeLeft, "Back", dfc_scene_delete_widget_callback, dfc);
-    widget_add_button_element(
-        widget, GuiButtonTypeRight, "Delete", dfc_scene_delete_widget_callback, dfc);
+    widget_add_button_element(widget, GuiButtonTypeLeft, "Back", dfc_widget_callback, dfc);
+    widget_add_button_element(widget, GuiButtonTypeRight, "Delete", dfc_widget_callback, dfc);
 
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
 }

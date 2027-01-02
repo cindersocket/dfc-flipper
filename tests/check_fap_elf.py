@@ -53,20 +53,20 @@ THUMB_BRANCH_RELOCS = {10, 30}
 # Limits leave headroom for future fixes while catching unity-build or `.code2`
 # split regressions immediately.
 MAX_EXEC_SECTION_BUDGETS = {
-    "dfc.fap": 20 * 1024,
-    "dfc_card_desfire_ev1.fal": 36 * 1024,
-    "dfc_card_desfire.fal": 44 * 1024,
-    "dfc_card_desfire_full.fal": 54 * 1024,
-    "dfc_reader_ev1.fal": 22 * 1024,
-    "dfc_reader.fal": 26 * 1024,
-    "dfc_reader_full.fal": 28 * 1024,
-    "dfc_codec_desfire_ev1.fal": 16 * 1024,
-    "dfc_codec_desfire.fal": 16 * 1024,
-    "dfc_codec_desfire_full.fal": 22 * 1024,
-    "dfc_text_import.fal": 20 * 1024,
-    "dfc_text_export.fal": 20 * 1024,
-    "dfc_text_import_full.fal": 24 * 1024,
-    "dfc_text_export_full.fal": 24 * 1024,
+    "dfc.fap": 16 * 1024,
+    "dfc_card_desfire_ev1.fal": 34 * 1024,
+    "dfc_card_desfire.fal": 42 * 1024,
+    "dfc_card_desfire_full.fal": 52 * 1024,
+    "dfc_reader_ev1.fal": 20 * 1024,
+    "dfc_reader.fal": 23 * 1024,
+    "dfc_reader_full.fal": 24 * 1024,
+    "dfc_codec_desfire_ev1.fal": 15 * 1024,
+    "dfc_codec_desfire.fal": 15 * 1024,
+    "dfc_codec_desfire_full.fal": 21 * 1024,
+    "dfc_text_import.fal": 18 * 1024,
+    "dfc_text_export.fal": 18 * 1024,
+    "dfc_text_import_full.fal": 22 * 1024,
+    "dfc_text_export_full.fal": 22 * 1024,
 }
 REQUIRE_CODE2 = {
     "dfc_card_desfire_ev1.fal",
@@ -74,10 +74,10 @@ REQUIRE_CODE2 = {
     "dfc_card_desfire_full.fal",
 }
 MAX_FAST_REL_BUDGETS = {
-    "dfc.fap": 9 * 1024,
-    "dfc_card_desfire_ev1.fal": 8 * 1024,
-    "dfc_card_desfire.fal": 9 * 1024,
-    "dfc_card_desfire_full.fal": 12 * 1024,
+    "dfc.fap": 8 * 1024,
+    "dfc_card_desfire_ev1.fal": 6500,
+    "dfc_card_desfire.fal": 7 * 1024,
+    "dfc_card_desfire_full.fal": 9 * 1024,
 }
 
 

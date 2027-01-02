@@ -88,8 +88,6 @@ typedef enum {
 
 DFC_SHORT_CALL void dfc_text_store_set(Dfc* dfc, const char* text);
 
-DFC_SHORT_CALL void dfc_text_store_clear(Dfc* dfc);
-
 DFC_SHORT_CALL void dfc_blink_start(Dfc* dfc);
 
 DFC_SHORT_CALL void dfc_blink_stop(Dfc* dfc);
@@ -112,12 +110,18 @@ DFC_SHORT_CALL void dfc_radio_leave(Dfc* dfc);
 // Submenu, Widget and TextInput are kept only while a scene uses them, leaving
 // heap for plugins and card memory.
 DFC_SHORT_CALL void dfc_detach_lazy_view(Dfc* dfc, DfcView view);
+DFC_SHORT_CALL void dfc_show_status(Dfc* dfc, const char* title);
 DFC_SHORT_CALL Submenu* dfc_submenu_take(Dfc* dfc);
 DFC_SHORT_CALL void dfc_submenu_leave(Dfc* dfc);
 DFC_SHORT_CALL Widget* dfc_widget_take(Dfc* dfc);
 DFC_SHORT_CALL void dfc_widget_leave(Dfc* dfc);
 DFC_SHORT_CALL TextInput* dfc_text_input_take(Dfc* dfc);
 DFC_SHORT_CALL void dfc_text_input_leave(Dfc* dfc);
+
+// Shared view callbacks used across scenes to avoid duplicate trampolines.
+void dfc_submenu_callback(void* context, uint32_t index);
+void dfc_widget_callback(GuiButtonType result, InputType type, void* context);
+void dfc_popup_exit_callback(void* context);
 
 // For DfcCardNotify, with a Dfc as the context.
 void dfc_card_notify(void* context, DfcCardEvent event);

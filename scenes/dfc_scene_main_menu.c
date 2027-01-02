@@ -8,11 +8,6 @@ enum SubmenuIndex {
     SubmenuIndexAbout,
 };
 
-void dfc_scene_main_menu_submenu_callback(void* context, uint32_t index) {
-    Dfc* dfc = context;
-    view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
-}
-
 void dfc_scene_main_menu_on_enter(void* context) {
     Dfc* dfc = context;
     // Defensively release any card still held when returning to the main menu
@@ -22,14 +17,9 @@ void dfc_scene_main_menu_on_enter(void* context) {
     Submenu* submenu = dfc_submenu_take(dfc);
 
     submenu_add_item(
-        submenu,
-        "Credential Type",
-        SubmenuIndexCredentialType,
-        dfc_scene_main_menu_submenu_callback,
-        dfc);
-    submenu_add_item(submenu, "Load", SubmenuIndexLoad, dfc_scene_main_menu_submenu_callback, dfc);
-    submenu_add_item(
-        submenu, "About", SubmenuIndexAbout, dfc_scene_main_menu_submenu_callback, dfc);
+        submenu, "Credential Type", SubmenuIndexCredentialType, dfc_submenu_callback, dfc);
+    submenu_add_item(submenu, "Load", SubmenuIndexLoad, dfc_submenu_callback, dfc);
+    submenu_add_item(submenu, "About", SubmenuIndexAbout, dfc_submenu_callback, dfc);
 
     submenu_set_selected_item(
         dfc->submenu, scene_manager_get_scene_state(dfc->scene_manager, DfcSceneMainMenu));

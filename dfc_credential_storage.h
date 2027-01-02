@@ -22,7 +22,7 @@ DFC_SHORT_CALL FuriString* dfc_credential_storage_load_path(void);
 // Shows a storage error to the user through the application's dialog handle.
 DFC_SHORT_CALL void dfc_credential_storage_show_error(const char* message);
 
-DFC_SHORT_CALL void dfc_credential_storage_init(void);
+DFC_SHORT_CALL void dfc_credential_storage_init(bool loopback);
 DFC_SHORT_CALL void dfc_credential_storage_deinit(void);
 
 // Reads either kind of file and says what it holds. The caller frees `*data` with

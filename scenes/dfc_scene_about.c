@@ -1,26 +1,36 @@
 #include "../dfc_i.h"
-#include <dolphin/dolphin.h>
+#include "../dfc_memory.h"
+#include <storage/storage.h>
 
-// Full repository URL and trademark notice, kept verbatim from the original
-// About screen. It is long, so it is shown in a scrolling element (Up/Down)
-// rather than a fixed text box; the element wraps it to its column width.
-#define DFC_ABOUT_SCROLL_TEXT                                                     \
-    "github.com/cindersocket/dfc-flipper\n"                                       \
-    "\n"                                                                          \
-    "DFC is an independent, third-party implementation of the MIFARE DESFire "    \
-    "native command protocol.\n"                                                  \
-    "\n"                                                                          \
-    "It is not developed, authorized, licensed, or endorsed by NXP "              \
-    "Semiconductors.\n"                                                           \
-    "\n"                                                                          \
-    "\"DESFire\" is used here solely to describe protocol compatibility, not to " \
-    "claim affiliation.\n"                                                        \
-    "\n"                                                                          \
-    "No guarantee of compatibility or functionality is made. Users assume all "   \
-    "risks associated with its use.\n"                                            \
-    "\n"                                                                          \
-    "MIFARE and DESFire are trademarks of NXP B.V. This software is not "         \
-    "associated with, sponsored by, or endorsed by NXP."
+#define DFC_ABOUT_FALLBACK_TEXT "github.com/cindersocket/dfc-flipper"
+#define DFC_ABOUT_MAX_SIZE      1024u
+
+// The full URL and trademark notice live in files/about.txt so the text does
+// not sit in permanent dfc.fap .rodata while emulating or reading cards.
+static char* dfc_scene_about_read_text(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    char* text = NULL;
+    if(storage_file_open(file, APP_ASSETS_PATH("about.txt"), FSAM_READ, FSOM_OPEN_EXISTING)) {
+        const uint64_t file_size = storage_file_size(file);
+        if(file_size > 0 && file_size <= DFC_ABOUT_MAX_SIZE) {
+            text = dfc_try_alloc((size_t)file_size + 1);
+            if(text) {
+                const size_t got = storage_file_read(file, text, (size_t)file_size);
+                if(got == (size_t)file_size) {
+                    text[got] = '\0';
+                } else {
+                    free(text);
+                    text = NULL;
+                }
+            }
+        }
+    }
+    storage_file_close(file);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return text;
+}
 
 void dfc_scene_about_on_enter(void* context) {
     Dfc* dfc = context;
@@ -36,7 +46,10 @@ void dfc_scene_about_on_enter(void* context) {
 
     // URL and the full trademark notice to the right of the QR, scrollable so
     // the whole original text is kept rather than truncated to fit.
-    widget_add_text_scroll_element(widget, 36, 14, 92, 50, DFC_ABOUT_SCROLL_TEXT);
+    char* about_text = dfc_scene_about_read_text();
+    widget_add_text_scroll_element(
+        widget, 36, 14, 92, 50, about_text ? about_text : DFC_ABOUT_FALLBACK_TEXT);
+    free(about_text);
 
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
 }

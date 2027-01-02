@@ -1,17 +1,11 @@
 #include "../dfc_i.h"
 #include <storage/storage.h>
 
-static void dfc_scene_blank_card_submenu_callback(void* context, uint32_t index) {
-    Dfc* dfc = context;
-    view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
-}
-
 static void dfc_scene_blank_card_populate(Dfc* dfc) {
     Submenu* submenu = dfc_submenu_take(dfc);
     submenu_set_header(submenu, "Credential Type");
     for(size_t i = 0; i < dfc_blank_card_count; i++)
-        submenu_add_item(
-            submenu, dfc_blank_cards[i].name, i, dfc_scene_blank_card_submenu_callback, dfc);
+        submenu_add_item(submenu, dfc_blank_cards[i].name, i, dfc_submenu_callback, dfc);
     submenu_set_selected_item(
         submenu, scene_manager_get_scene_state(dfc->scene_manager, DfcSceneBlankCard));
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewMenu);
@@ -46,9 +40,7 @@ bool dfc_scene_blank_card_on_event(void* context, SceneManagerEvent event) {
     }
 
     // Free Submenu before dfc_load_card() loads a codec or text-import plugin.
-    popup_reset(dfc->popup);
-    popup_set_header(dfc->popup, "Loading...", 64, 32, AlignCenter, AlignCenter);
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    dfc_show_status(dfc, "Loading...");
     dfc_submenu_leave(dfc);
 
     char message[64];

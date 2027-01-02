@@ -1,16 +1,4 @@
 #include "../dfc_i.h"
-#include <dolphin/dolphin.h>
-
-#define TAG "DfcSceneReadCardSuccess"
-
-void dfc_scene_read_error_widget_callback(GuiButtonType result, InputType type, void* context) {
-    furi_assert(context);
-    Dfc* dfc = context;
-
-    if(type == InputTypeShort) {
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, result);
-    }
-}
 
 void dfc_scene_read_error_on_enter(void* context) {
     Dfc* dfc = context;
@@ -19,8 +7,7 @@ void dfc_scene_read_error_on_enter(void* context) {
     // Send notification
     notification_message(dfc->notifications, &sequence_error);
 
-    widget_add_button_element(
-        widget, GuiButtonTypeLeft, "Retry", dfc_scene_read_error_widget_callback, dfc);
+    widget_add_button_element(widget, GuiButtonTypeLeft, "Retry", dfc_widget_callback, dfc);
 
     widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Read Error");
 

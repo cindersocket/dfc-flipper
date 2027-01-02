@@ -12,6 +12,13 @@ static inline void* dfc_try_alloc(size_t size) {
     return size && size <= memmgr_heap_get_max_free_block() ? malloc(size) : NULL;
 }
 
+// Wipes in place without freeing.
+static inline void dfc_wipe(void* data, size_t size) {
+    if(!data || !size) return;
+    memset(data, 0, size);
+    __asm__ volatile("" : : "r"(data) : "memory");
+}
+
 // Wipes and frees. NULL is fine.
 static inline void dfc_discard(void* data, size_t size) {
     if(!data) return;

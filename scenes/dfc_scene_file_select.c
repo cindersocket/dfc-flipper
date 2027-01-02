@@ -49,9 +49,7 @@ static void dfc_scene_file_select_close_browser(Dfc* dfc) {
 
 static void dfc_scene_file_select_load(Dfc* dfc) {
     // The browser's memory is for the plugins that load the card.
-    popup_reset(dfc->popup);
-    popup_set_header(dfc->popup, "Loading...", 64, 32, AlignCenter, AlignCenter);
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    dfc_show_status(dfc, "Loading...");
     dfc_scene_file_select_close_browser(dfc);
 
     // Either encoding may be selected: text is compiled on load, binary is fed

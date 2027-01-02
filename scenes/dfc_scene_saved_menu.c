@@ -9,33 +9,19 @@ enum SubmenuIndex {
     SubmenuIndexDelete,
 };
 
-void dfc_scene_saved_menu_submenu_callback(void* context, uint32_t index) {
-    Dfc* dfc = context;
-
-    view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
-}
-
 void dfc_scene_saved_menu_on_enter(void* context) {
     Dfc* dfc = context;
     Submenu* submenu = dfc_submenu_take(dfc);
     const bool has_file = !furi_string_empty(dfc_credential_storage_load_path());
 
-    submenu_add_item(
-        submenu, "NFC Emulate", SubmenuIndexEmulate, dfc_scene_saved_menu_submenu_callback, dfc);
+    submenu_add_item(submenu, "NFC Emulate", SubmenuIndexEmulate, dfc_submenu_callback, dfc);
     // Fills this card from a real one that its keys open.
+    submenu_add_item(submenu, "Read Card", SubmenuIndexRead, dfc_submenu_callback, dfc);
     submenu_add_item(
-        submenu, "Read Card", SubmenuIndexRead, dfc_scene_saved_menu_submenu_callback, dfc);
-    submenu_add_item(
-        submenu,
-        has_file ? "Save Copy" : "Save",
-        SubmenuIndexSave,
-        dfc_scene_saved_menu_submenu_callback,
-        dfc);
-    submenu_add_item(
-        submenu, "Info", SubmenuIndexInfo, dfc_scene_saved_menu_submenu_callback, dfc);
+        submenu, has_file ? "Save Copy" : "Save", SubmenuIndexSave, dfc_submenu_callback, dfc);
+    submenu_add_item(submenu, "Info", SubmenuIndexInfo, dfc_submenu_callback, dfc);
     if(has_file)
-        submenu_add_item(
-            submenu, "Delete", SubmenuIndexDelete, dfc_scene_saved_menu_submenu_callback, dfc);
+        submenu_add_item(submenu, "Delete", SubmenuIndexDelete, dfc_submenu_callback, dfc);
 
     submenu_set_selected_item(
         dfc->submenu, scene_manager_get_scene_state(dfc->scene_manager, DfcSceneSavedMenu));

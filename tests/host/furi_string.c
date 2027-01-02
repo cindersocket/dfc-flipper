@@ -39,6 +39,12 @@ void furi_string_printf(FuriString* string, const char* format, ...) {
     format_into(string, 0, format, arguments);
     va_end(arguments);
 }
+void furi_string_cat_str(FuriString* string, const char* text) {
+    const size_t at = strlen(string->text);
+    const size_t add = strlen(text);
+    assert(at + add < sizeof(string->text));
+    memcpy(string->text + at, text, add + 1);
+}
 void furi_string_cat_printf(FuriString* string, const char* format, ...) {
     va_list arguments;
     va_start(arguments, format);

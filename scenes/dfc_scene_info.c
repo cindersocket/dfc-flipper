@@ -1,16 +1,4 @@
 #include "../dfc_i.h"
-#include <dolphin/dolphin.h>
-
-#define TAG "DfcSceneInfo"
-
-void dfc_scene_info_widget_callback(GuiButtonType result, InputType type, void* context) {
-    furi_assert(context);
-    Dfc* dfc = context;
-
-    if(type == InputTypeShort) {
-        view_dispatcher_send_custom_event(dfc->view_dispatcher, result);
-    }
-}
 
 void dfc_scene_info_on_enter(void* context) {
     Dfc* dfc = context;

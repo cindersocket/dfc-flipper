@@ -63,9 +63,7 @@ bool dfc_scene_save_name_on_event(void* context, SceneManagerEvent event) {
         if(event.event == DfcCustomEventTextInputDone) {
             // Free TextInput and ValidatorIsFile before dfc_save_card() loads
             // the codec and text-export plugins.
-            popup_reset(dfc->popup);
-            popup_set_header(dfc->popup, "Saving...", 64, 32, AlignCenter, AlignCenter);
-            view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+            dfc_show_status(dfc, "Saving...");
             dfc_scene_save_name_release_input(dfc);
             if(dfc_save_card(dfc, dfc->text_store)) {
                 strlcpy(dfc->credential_name, dfc->text_store, sizeof(dfc->credential_name));

@@ -33,6 +33,7 @@ size_t furi_string_size(const FuriString* string);
 bool furi_string_empty(const FuriString* string);
 void furi_string_set_str(FuriString* string, const char* text);
 void furi_string_printf(FuriString* string, const char* format, ...);
+void furi_string_cat_str(FuriString* string, const char* text);
 void furi_string_cat_printf(FuriString* string, const char* format, ...);
 void furi_string_left(FuriString* string, size_t length);
 bool furi_string_end_with_str(const FuriString* string, const char* end);

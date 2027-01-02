@@ -1,11 +1,6 @@
 #include "../dfc_i.h"
 #include <dolphin/dolphin.h>
 
-void dfc_scene_save_success_popup_callback(void* context) {
-    Dfc* dfc = context;
-    view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventViewExit);
-}
-
 void dfc_scene_save_success_on_enter(void* context) {
     Dfc* dfc = context;
     dolphin_deed(DolphinDeedNfcSave);
@@ -24,7 +19,7 @@ void dfc_scene_save_success_on_enter(void* context) {
         AlignBottom);
     popup_set_timeout(popup, 1500);
     popup_set_context(popup, dfc);
-    popup_set_callback(popup, dfc_scene_save_success_popup_callback);
+    popup_set_callback(popup, dfc_popup_exit_callback);
     popup_enable_timeout(popup);
     view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
 }

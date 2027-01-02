@@ -46,12 +46,13 @@ static DfcCardStatus card_decode(void* card, const uint8_t* data, size_t length)
 }
 
 static bool has_key(const DfcCredential* credential, const DfcApplication* app) {
-    static const uint8_t empty[DFC_MAX_KEY_LEN];
     const size_t count = app ? app->num_keys : 1;
     const size_t length = app ? app->key_len : credential->picc_key_len;
     for(size_t i = 0; i < count; i++) {
         const uint8_t* key = dfc_credential_key_const(credential, app, i);
-        if(key && memcmp(key, empty, length) != 0) return true;
+        if(!key) continue;
+        for(size_t j = 0; j < length; j++)
+            if(key[j]) return true;
     }
     return false;
 }

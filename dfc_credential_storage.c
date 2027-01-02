@@ -16,7 +16,9 @@
 // A binary file is held in memory as a whole; text is streamed line-by-line.
 #define DFC_CREDENTIAL_MAX_SIZE      (16u * 1024u)
 #define DFC_TEXT_CREDENTIAL_MAX_SIZE (64u * 1024u)
-// The first lines of a text file say what it is, but comments may come before.
+// First probe uses a small stack buffer (covers .dfcb and normal .dfc files);
+// files with long leading comments escalate to heap buffers.
+#define DFC_PROBE_STACK_SIZE         128u
 #define DFC_PROBE_SIZE               512u
 #define DFC_PROBE_MAX_SIZE           (8u * 1024u)
 
@@ -40,9 +42,9 @@ bool dfc_credential_storage_last_save_was_binary(void) {
     return store.last_save_binary;
 }
 
-void dfc_credential_storage_init(void) {
+void dfc_credential_storage_init(bool loopback) {
     store.load_path = furi_string_alloc();
-    furi_string_reserve(store.load_path, 128);
+    if(!loopback) furi_string_reserve(store.load_path, 128);
     store.storage = furi_record_open(RECORD_STORAGE);
     store.dialogs = furi_record_open(RECORD_DIALOGS);
 }
@@ -59,15 +61,20 @@ void dfc_credential_storage_deinit(void) {
 // ------------------------------------------------------------------ reading ---
 
 static DfcLoadStatus probe(File* file, DfcFileInfo* info) {
+    uint8_t initial[DFC_PROBE_STACK_SIZE];
     DfcModelStatus status = DfcModelCapacity;
-    for(size_t size = DFC_PROBE_SIZE; status == DfcModelCapacity && size <= DFC_PROBE_MAX_SIZE;
-        size *= 2) {
-        uint8_t* head = dfc_try_alloc(size);
+    for(size_t size = sizeof(initial); status == DfcModelCapacity && size <= DFC_PROBE_MAX_SIZE;
+        size = (size == sizeof(initial)) ? DFC_PROBE_SIZE : size * 2) {
+        const bool on_stack = (size == sizeof(initial));
+        uint8_t* head = on_stack ? initial : dfc_try_alloc(size);
         if(!head) return DfcLoadOutOfMemory;
         size_t length = 0;
         if(storage_file_seek(file, 0, true)) length = storage_file_read(file, head, size);
         status = dfc_file_probe(head, length, info);
-        dfc_discard(head, size);
+        if(on_stack)
+            dfc_wipe(head, size);
+        else
+            dfc_discard(head, size);
         if(length < size) break;
     }
     return dfc_load_status_of_probe(status, info);
@@ -189,53 +196,65 @@ static bool may_write(const char* path) {
 }
 
 // The new file is complete before the old one goes, so an interrupted save leaves
-// one of them.
-static bool write_file(const char* path, WriteCard write, uint8_t* data, size_t length) {
-    FuriString* temporary = furi_string_alloc_printf("%s%s", path, DFC_TEMPORARY_EXTENSION);
-    const char* const temporary_path = furi_string_get_cstr(temporary);
+// one of them. Mutates `path` in place while `write` runs so only one FuriString
+// sits on the heap while a text export plugin is loaded, then restores `path`.
+static bool write_file(FuriString* path, WriteCard write, uint8_t* data, size_t length) {
+    const size_t base_len = furi_string_size(path);
+    furi_string_cat_str(path, DFC_TEMPORARY_EXTENSION);
     File* file = storage_file_alloc(store.storage);
-    bool saved = storage_file_open(file, temporary_path, FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
-                 write(file, data, length) && storage_file_sync(file);
+    bool saved =
+        storage_file_open(file, furi_string_get_cstr(path), FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
+        write(file, data, length) && storage_file_sync(file);
     saved = storage_file_close(file) && saved;
     storage_file_free(file);
     if(!saved) {
-        storage_simply_remove(store.storage, temporary_path);
+        storage_simply_remove(store.storage, furi_string_get_cstr(path));
+        furi_string_left(path, base_len);
     } else {
+        // The export plugin is already unloaded here; allocate the rename source
+        // only for the atomic swap.
+        FuriString* temporary = furi_string_alloc_set(path);
+        furi_string_left(path, base_len);
         // Should this fail, the card is still in the temporary file.
-        saved = storage_common_rename(store.storage, temporary_path, path) == FSE_OK;
+        saved = storage_common_rename(
+                    store.storage, furi_string_get_cstr(temporary), furi_string_get_cstr(path)) ==
+                FSE_OK;
+        furi_string_free(temporary);
     }
-    furi_string_free(temporary);
     return saved;
 }
 
-static bool replace_file(const char* path, WriteCard write, uint8_t* data, size_t length) {
-    return may_write(path) && write_file(path, write, data, length);
+static bool replace_file(FuriString* path, WriteCard write, uint8_t* data, size_t length) {
+    return may_write(furi_string_get_cstr(path)) && write_file(path, write, data, length);
 }
 
 #if DFC_ENABLE_LOOPBACK
 bool dfc_credential_storage_export(const char* path, uint8_t* data, size_t length) {
     const WriteCard write = dfc_path_has_extension(path, DFC_APP_EXTENSION) ? write_text :
                                                                               write_binary;
-    return write_file(path, write, data, length);
+    FuriString* target = furi_string_alloc_set(path);
+    const bool saved = write_file(target, write, data, length);
+    furi_string_free(target);
+    return saved;
 }
 #endif
 
-// `path` has no extension.
+// `path` has no extension and is mutated in place to avoid extra heap strings.
 static bool save(FuriString* path, uint8_t* data, size_t length) {
-    FuriString* full =
-        furi_string_alloc_printf("%s%s", furi_string_get_cstr(path), DFC_APP_EXTENSION);
+    const size_t stem_len = furi_string_size(path);
+    furi_string_cat_str(path, DFC_APP_EXTENSION);
     store.last_save_binary = false;
-    bool saved = replace_file(furi_string_get_cstr(full), write_text, data, length);
+    bool saved = replace_file(path, write_text, data, length);
     if(!saved) {
-        furi_string_printf(full, "%s%s", furi_string_get_cstr(path), DFC_BINARY_EXTENSION);
-        saved = replace_file(furi_string_get_cstr(full), write_binary, data, length);
+        furi_string_left(path, stem_len);
+        furi_string_cat_str(path, DFC_BINARY_EXTENSION);
+        saved = replace_file(path, write_binary, data, length);
         store.last_save_binary = saved;
     }
     if(saved)
-        furi_string_set(store.load_path, full);
+        furi_string_set(store.load_path, path);
     else
         dfc_credential_storage_show_error("Storage error,\ncannot save");
-    furi_string_free(full);
     return saved;
 }
 

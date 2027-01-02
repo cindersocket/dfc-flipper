@@ -12,36 +12,39 @@
 static void dfc_hardware_profile_write(const Dfc* dfc) {
     const DfcHardwareTiming* timings = dfc_card_host_timings(&dfc->card);
     if(!dfc->hardware_test_mode || !timings) return;
+    static const char* const phases[DfcTimingCount] = {
+        [DfcTimingReadPrepare] = "read_prepare",
+        [DfcTimingReadSend] = "read_send",
+        [DfcTimingContinuationPrepare] = "continuation_prepare",
+        [DfcTimingContinuationSend] = "continuation_send",
+    };
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(storage);
     if(storage_file_open(file, DFC_HARDWARE_PROFILE_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
-        static const char header[] =
-            "cycles_per_us,read_prepare_count,read_prepare_total,read_prepare_max,"
-            "read_send_count,read_send_total,read_send_max,continuation_prepare_count,"
-            "continuation_prepare_total,continuation_prepare_max,continuation_send_count,"
-            "continuation_send_total,continuation_send_max\n";
-        char row[160];
-        int length = snprintf(
-            row,
-            sizeof(row),
-            "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
-            (unsigned long)furi_hal_cortex_instructions_per_microsecond(),
-            (unsigned long)timings[DfcTimingReadPrepare].count,
-            (unsigned long)timings[DfcTimingReadPrepare].total_cycles,
-            (unsigned long)timings[DfcTimingReadPrepare].max_cycles,
-            (unsigned long)timings[DfcTimingReadSend].count,
-            (unsigned long)timings[DfcTimingReadSend].total_cycles,
-            (unsigned long)timings[DfcTimingReadSend].max_cycles,
-            (unsigned long)timings[DfcTimingContinuationPrepare].count,
-            (unsigned long)timings[DfcTimingContinuationPrepare].total_cycles,
-            (unsigned long)timings[DfcTimingContinuationPrepare].max_cycles,
-            (unsigned long)timings[DfcTimingContinuationSend].count,
-            (unsigned long)timings[DfcTimingContinuationSend].total_cycles,
-            (unsigned long)timings[DfcTimingContinuationSend].max_cycles);
-        if(length > 0 && (size_t)length < sizeof(row)) {
-            storage_file_write(file, header, sizeof(header) - 1);
-            storage_file_write(file, row, (size_t)length);
+        char buf[96];
+        storage_file_write(file, "cycles_per_us", 13);
+        for(size_t i = 0; i < DfcTimingCount; i++) {
+            int n = snprintf(
+                buf, sizeof(buf), ",%s_count,%s_total,%s_max", phases[i], phases[i], phases[i]);
+            if(n > 0 && (size_t)n < sizeof(buf)) storage_file_write(file, buf, (size_t)n);
         }
+        int n = snprintf(
+            buf,
+            sizeof(buf),
+            "\n%lu",
+            (unsigned long)furi_hal_cortex_instructions_per_microsecond());
+        if(n > 0 && (size_t)n < sizeof(buf)) storage_file_write(file, buf, (size_t)n);
+        for(size_t i = 0; i < DfcTimingCount; i++) {
+            n = snprintf(
+                buf,
+                sizeof(buf),
+                ",%lu,%lu,%lu",
+                (unsigned long)timings[i].count,
+                (unsigned long)timings[i].total_cycles,
+                (unsigned long)timings[i].max_cycles);
+            if(n > 0 && (size_t)n < sizeof(buf)) storage_file_write(file, buf, (size_t)n);
+        }
+        storage_file_write(file, "\n", 1);
     }
     storage_file_close(file);
     storage_file_free(file);
@@ -132,7 +135,7 @@ bool dfc_radio_take(Dfc* dfc) {
 }
 
 void dfc_radio_leave(Dfc* dfc) {
-    dfc_card_host_stop(&dfc->card);
+    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
     if(dfc->nfc) nfc_free(dfc->nfc);
     dfc->nfc = NULL;
 }
@@ -143,6 +146,12 @@ void dfc_detach_lazy_view(Dfc* dfc, DfcView view) {
     // Switch to the permanent Popup anchor first while the app is still running.
     if(dfc->popup) view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
     view_dispatcher_remove_view(dfc->view_dispatcher, view);
+}
+
+void dfc_show_status(Dfc* dfc, const char* title) {
+    popup_reset(dfc->popup);
+    popup_set_header(dfc->popup, title, 64, 32, AlignCenter, AlignCenter);
+    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
 }
 
 Submenu* dfc_submenu_take(Dfc* dfc) {
@@ -219,16 +228,27 @@ bool dfc_custom_event_callback(void* context, uint32_t event) {
                                 false;
 }
 
+void dfc_submenu_callback(void* context, uint32_t index) {
+    Dfc* dfc = context;
+    view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
+}
+
+void dfc_widget_callback(GuiButtonType result, InputType type, void* context) {
+    Dfc* dfc = context;
+    if(type == InputTypeShort) {
+        view_dispatcher_send_custom_event(dfc->view_dispatcher, result);
+    }
+}
+
+void dfc_popup_exit_callback(void* context) {
+    Dfc* dfc = context;
+    view_dispatcher_send_custom_event(dfc->view_dispatcher, DfcCustomEventViewExit);
+}
+
 bool dfc_back_event_callback(void* context) {
     furi_assert(context);
     Dfc* dfc = context;
     return dfc->scene_manager ? scene_manager_handle_back_event(dfc->scene_manager) : false;
-}
-
-void dfc_tick_event_callback(void* context) {
-    furi_assert(context);
-    Dfc* dfc = context;
-    if(dfc->scene_manager) scene_manager_handle_tick_event(dfc->scene_manager);
 }
 
 Dfc* dfc_alloc(bool loopback) {
@@ -240,7 +260,6 @@ Dfc* dfc_alloc(bool loopback) {
     view_dispatcher_set_event_callback_context(dfc->view_dispatcher, dfc);
     view_dispatcher_set_custom_event_callback(dfc->view_dispatcher, dfc_custom_event_callback);
     view_dispatcher_set_navigation_event_callback(dfc->view_dispatcher, dfc_back_event_callback);
-    view_dispatcher_set_tick_event_callback(dfc->view_dispatcher, dfc_tick_event_callback, 100);
 
     // Open GUI record
     dfc->gui = furi_record_open(RECORD_GUI);
@@ -253,7 +272,7 @@ Dfc* dfc_alloc(bool loopback) {
     dfc->popup = popup_alloc();
     view_dispatcher_add_view(dfc->view_dispatcher, DfcViewPopup, popup_get_view(dfc->popup));
 
-    dfc_credential_storage_init();
+    dfc_credential_storage_init(loopback);
 
     return dfc;
 }
@@ -306,10 +325,6 @@ void dfc_free(Dfc* dfc) {
 
 void dfc_text_store_set(Dfc* dfc, const char* text) {
     strlcpy(dfc->text_store, text, sizeof(dfc->text_store));
-}
-
-void dfc_text_store_clear(Dfc* dfc) {
-    memset(dfc->text_store, 0, sizeof(dfc->text_store));
 }
 
 static const NotificationSequence dfc_sequence_blink_start_blue = {

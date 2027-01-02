@@ -17,3 +17,11 @@ typedef enum {
     AlignBottom,
     AlignCenter,
 } Align;
+typedef enum {
+    GuiButtonTypeLeft,
+    GuiButtonTypeCenter,
+    GuiButtonTypeRight,
+} GuiButtonType;
+typedef enum {
+    InputTypeShort,
+} InputType;

@@ -87,6 +87,14 @@ Submenu* dfc_submenu_take(Dfc* dfc) {
 void dfc_submenu_leave(Dfc* dfc) {
     submenu_reset(dfc->submenu);
 }
+void dfc_submenu_callback(void* context, uint32_t index) {
+    Dfc* dfc = context;
+    view_dispatcher_send_custom_event(dfc->view_dispatcher, index);
+}
+void dfc_show_status(Dfc* dfc, const char* title) {
+    (void)dfc;
+    (void)title;
+}
 FuriString* dfc_credential_storage_load_path(void) {
     return path;
 }

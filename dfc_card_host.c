@@ -64,14 +64,19 @@ void dfc_card_host_close(DfcCardHost* host) {
 #if DFC_ENABLE_LOOPBACK
     dfc_card_host_detach(host);
 #endif
-    dfc_card_host_stop(host);
+    dfc_card_host_stop(host, false);
     discard_card(host);
+    free(host->timings);
     memset(host, 0, sizeof(*host));
 }
 
 static DfcLoadStatus
     run(DfcCardHost* host, const char* plugin, Nfc* nfc, DfcCardNotify notify, void* context) {
+#if DFC_ENABLE_LOOPBACK
     furi_assert(!host->running && !host->attached);
+#else
+    furi_assert(!host->running);
+#endif
     if(!host->card) return DfcLoadOpenFailed;
     if(!plugin) return DfcLoadUnsupportedFeature;
     DfcLoadStatus status =
@@ -95,11 +100,20 @@ DfcLoadStatus
     return run(host, host->build ? host->build->reader : NULL, nfc, notify, context);
 }
 
-void dfc_card_host_stop(DfcCardHost* host) {
+void dfc_card_host_stop(DfcCardHost* host, bool keep_timings) {
     if(!host->running) return;
-    const DfcHardwareTiming* timings = engine_of(host)->timings(host->running);
-    host->timed = timings != NULL;
-    if(timings) memcpy(host->timings, timings, sizeof(host->timings));
+    if(keep_timings) {
+        const DfcHardwareTiming* timings = engine_of(host)->timings(host->running);
+        if(timings) {
+            if(!host->timings)
+                host->timings = dfc_try_alloc(sizeof(*host->timings) * DfcTimingCount);
+            if(host->timings)
+                memcpy(host->timings, timings, sizeof(*host->timings) * DfcTimingCount);
+        } else {
+            free(host->timings);
+            host->timings = NULL;
+        }
+    }
     if(engine_of(host)->stop(host->running)) host->unsaved = true;
     host->running = NULL;
     dfc_plugin_close(&host->engine);
@@ -137,18 +151,14 @@ DfcLoadStatus dfc_card_host_encode(const DfcCardHost* host, uint8_t** data, size
         status = *data ? codec->encode(host->card, *data, capacity, length) : DfcCardOutOfMemory;
     }
     dfc_plugin_close(&plugin);
-    if(status == DfcCardOk) {
-        // Made behind the codec, where it would be in the way of a text plugin.
-        *data = dfc_settle(*data, *length);
-        return DfcLoadOk;
-    }
+    if(status == DfcCardOk) return DfcLoadOk;
     dfc_discard(*data, capacity);
     *data = NULL;
     return dfc_load_status_of_card(status);
 }
 
 const DfcHardwareTiming* dfc_card_host_timings(const DfcCardHost* host) {
-    return host->timed ? host->timings : NULL;
+    return host->timings;
 }
 
 #if DFC_ENABLE_LOOPBACK

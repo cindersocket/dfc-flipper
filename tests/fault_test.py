@@ -191,6 +191,7 @@ class Run:
             shutil.copy(EXAMPLES / f"blank-{kind}.dfc", data / "card.dfc")
             (sandbox / "assets").mkdir()
             (sandbox / "assets/blank").symlink_to(BLANKS)
+            (sandbox / "assets/about.txt").symlink_to(ROOT / "files/about.txt")
             (sandbox / "assets/plugins").mkdir()
             for name in PLUGINS:
                 (sandbox / f"assets/plugins/{name}.fal").touch()

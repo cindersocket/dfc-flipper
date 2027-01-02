@@ -11,11 +11,12 @@ typedef struct {
     const DfcCardBuild* build;
     DfcPlugin engine; // Loaded only while it runs or drives the card
     DfcRunningCard* running;
+#if DFC_ENABLE_LOOPBACK
     void* attached;
+#endif
+    DfcHardwareTiming* timings; // Populated only in hardware test mode
     DfcFileInfo info;
     DfcCardDescription description;
-    DfcHardwareTiming timings[DfcTimingCount]; // Of the last run
-    bool timed;
     bool unsaved; // A reader changed the card, or a save of it failed
 } DfcCardHost;
 
@@ -31,7 +32,7 @@ DFC_SHORT_CALL DfcLoadStatus
 // Reads a real card into the open one, which names the application and has its keys.
 DFC_SHORT_CALL DfcLoadStatus
     dfc_card_host_read(DfcCardHost* host, Nfc* nfc, DfcCardNotify notify, void* context);
-DFC_SHORT_CALL void dfc_card_host_stop(DfcCardHost* host);
+DFC_SHORT_CALL void dfc_card_host_stop(DfcCardHost* host, bool keep_timings);
 // Sets the description anew, after a read.
 DFC_SHORT_CALL DfcLoadStatus dfc_card_host_describe(DfcCardHost* host);
 
