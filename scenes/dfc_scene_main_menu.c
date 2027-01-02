@@ -1,8 +1,6 @@
 #include "../dfc_i.h"
 
-#define TAG "SceneMainMenu"
-
-enum SubmenuIndex {
+enum {
     SubmenuIndexCredentialType,
     SubmenuIndexLoad,
     SubmenuIndexAbout,

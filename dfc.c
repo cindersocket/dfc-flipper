@@ -454,7 +454,11 @@ void dfc_blink_stop(Dfc* dfc) {
     notification_message(dfc->notifications, &sequence_blink_stop);
 }
 
+#ifdef DFC_UNITY_APP
+__attribute__((externally_visible)) int32_t dfc_app_main(void* p) {
+#else
 int32_t dfc_app(void* p) {
+#endif
     const char* args = p;
     bool loopback = false;
 #if DFC_ENABLE_LOOPBACK

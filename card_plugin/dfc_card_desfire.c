@@ -30,7 +30,7 @@
 struct DfcRunningCard {
     DfcCredential* credential;
     DfcVirtualPiccSession* session;
-    DfcRadio* radio;
+    DfcRadio radio;
     DfcCardNotify notify;
     void* notify_context;
     DfcHardwareTiming timings[DfcTimingCount];
@@ -144,7 +144,7 @@ static bool
     return true;
 }
 
-static void on_field_off(void* context) {
+void dfc_radio_card_field_off(void* context) {
     DfcRunningCard* card = context;
     dfc_virtual_picc_field_off(card->session);
     card->read_chain_active = false;
@@ -155,7 +155,7 @@ static void on_field_off(void* context) {
     emit_notify(card, DfcCardEventIdle);
 }
 
-DFC_COLD_CODE static bool on_select(void* context, DfcRadioIdentity* identity) {
+DFC_COLD_CODE bool dfc_radio_card_select(void* context, DfcRadioIdentity* identity) {
     DfcRunningCard* card = context;
     card->read_chain_active = false;
 #if DFC_ENABLE_TRANSACTION_TIMER
@@ -183,7 +183,7 @@ static bool
            (length == 3 && frame[1] == DFC_ISO_DEP_PPS0 && frame[2] == 0x00);
 }
 
-static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size_t bits) {
+bool dfc_radio_card_receive(void* context, DfcRadio* radio, const uint8_t* data, size_t bits) {
     DfcRunningCard* card = context;
     size_t length = bits / 8;
     // A short frame is a wake-up. The card drops out, and the next one finds it.
@@ -278,14 +278,8 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
     return false;
 }
 
-static const DfcRadioCard radio_handlers = {
-    .field_off = on_field_off,
-    .select = on_select,
-    .receive = on_receive,
-};
-
 DFC_COLD_CODE static bool card_stop(DfcRunningCard* card) {
-    if(card->radio) dfc_radio_stop(card->radio);
+    dfc_radio_stop(&card->radio);
     running = NULL;
     // Rolls back a transaction that the reader left open.
     if(card->session) dfc_virtual_picc_session_free(card->session);
@@ -313,11 +307,12 @@ DFC_COLD_CODE static DfcRunningCard* card_start(
     card->pending_event = DFC_EVENT_NONE;
     card->last_notified_event = DFC_EVENT_NONE;
     card->session = dfc_virtual_picc_session_alloc(card->credential);
+    bool started = false;
     if(card->session) {
         running = card;
-        card->radio = dfc_radio_start(nfc, &radio_handlers, card);
+        started = dfc_radio_start(&card->radio, nfc, card);
     }
-    if(!card->radio) {
+    if(!started) {
         card_stop(card);
         return NULL;
     }
@@ -376,6 +371,11 @@ static const FlipperAppPluginDescriptor descriptor = {
     .entry_point = &engine,
 };
 
+#ifdef DFC_UNITY_PLUGIN
+__attribute__((externally_visible)) const FlipperAppPluginDescriptor*
+    dfc_card_plugin_ep_impl(void) {
+#else
 const FlipperAppPluginDescriptor* dfc_card_plugin_ep(void) {
+#endif
     return &descriptor;
 }

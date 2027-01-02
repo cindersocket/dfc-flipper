@@ -1,10 +1,10 @@
 #include "../dfc_i.h"
 
-enum SubmenuIndex {
-    SubmenuIndexUpdate,
-    SubmenuIndexSaveCopy,
-    SubmenuIndexSave,
-    SubmenuIndexDiscard,
+enum {
+    MutationSaveIndexUpdate,
+    MutationSaveIndexSaveCopy,
+    MutationSaveIndexSave,
+    MutationSaveIndexDiscard,
 };
 
 // Back to where the card came from, as it was before.
@@ -34,13 +34,15 @@ static void dfc_scene_mutation_save_populate(Dfc* dfc) {
     Submenu* submenu = dfc_submenu_take(dfc);
 
     if(!furi_string_empty(dfc_credential_storage_load_path())) {
-        submenu_add_item(submenu, "Update File", SubmenuIndexUpdate, dfc_submenu_callback, dfc);
-        submenu_add_item(submenu, "Save Copy", SubmenuIndexSaveCopy, dfc_submenu_callback, dfc);
+        submenu_add_item(
+            submenu, "Update File", MutationSaveIndexUpdate, dfc_submenu_callback, dfc);
+        submenu_add_item(
+            submenu, "Save Copy", MutationSaveIndexSaveCopy, dfc_submenu_callback, dfc);
     } else {
-        submenu_add_item(submenu, "Save", SubmenuIndexSave, dfc_submenu_callback, dfc);
+        submenu_add_item(submenu, "Save", MutationSaveIndexSave, dfc_submenu_callback, dfc);
     }
 
-    submenu_add_item(submenu, "Discard", SubmenuIndexDiscard, dfc_submenu_callback, dfc);
+    submenu_add_item(submenu, "Discard", MutationSaveIndexDiscard, dfc_submenu_callback, dfc);
 
     submenu_set_selected_item(
         submenu, scene_manager_get_scene_state(dfc->scene_manager, DfcSceneMutationSave));
@@ -57,7 +59,7 @@ bool dfc_scene_mutation_save_on_event(void* context, SceneManagerEvent event) {
 
     if(event.type == SceneManagerEventTypeCustom) {
         scene_manager_set_scene_state(dfc->scene_manager, DfcSceneMutationSave, event.event);
-        if(event.event == SubmenuIndexUpdate) {
+        if(event.event == MutationSaveIndexUpdate) {
             // Free Submenu before dfc_save_card() loads the codec and text-export plugins.
             dfc_show_status(dfc, "Saving...");
             dfc_submenu_leave(dfc);
@@ -69,10 +71,10 @@ bool dfc_scene_mutation_save_on_event(void* context, SceneManagerEvent event) {
                 dfc_scene_mutation_save_populate(dfc);
             }
             consumed = true;
-        } else if(event.event == SubmenuIndexSaveCopy || event.event == SubmenuIndexSave) {
+        } else if(event.event == MutationSaveIndexSaveCopy || event.event == MutationSaveIndexSave) {
             scene_manager_next_scene(dfc->scene_manager, DfcSceneSaveName);
             consumed = true;
-        } else if(event.event == SubmenuIndexDiscard) {
+        } else if(event.event == MutationSaveIndexDiscard) {
             dfc_scene_mutation_save_discard(dfc);
             consumed = true;
         }

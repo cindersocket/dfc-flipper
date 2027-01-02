@@ -349,7 +349,7 @@ static void say(DfcLink* link, PipeSide* pipe, const char* text) {
 }
 
 // Hands one line to the app's thread and carries its answer back.
-static void run(DfcLink* link, PipeSide* pipe, const FuriString* args) {
+static void loopback_run(DfcLink* link, PipeSide* pipe, const FuriString* args) {
     const size_t length = furi_string_size(args);
     if(length > LINE_LIMIT) {
         say(link, pipe, "ERR length line too long\n");
@@ -383,7 +383,7 @@ static void command(PipeSide* pipe, FuriString* args, void* context) {
     __atomic_add_fetch(&link->users, 1, __ATOMIC_SEQ_CST);
     while(!link->closing && pipe_state(pipe) == PipeStateOpen) {
         if(furi_mutex_acquire(link->one_command, POLL_MS) != FuriStatusOk) continue;
-        if(!link->closing) run(link, pipe, args);
+        if(!link->closing) loopback_run(link, pipe, args);
         furi_mutex_release(link->one_command);
         break;
     }

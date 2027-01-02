@@ -1,7 +1,7 @@
 #include "../dfc_i.h"
 
 // The menu of the open card, whether it came from a file or is a new one.
-enum SubmenuIndex {
+enum {
     SubmenuIndexEmulate,
     SubmenuIndexRead,
     SubmenuIndexSave,

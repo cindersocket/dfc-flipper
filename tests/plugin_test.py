@@ -70,7 +70,19 @@ class BuildTests(unittest.TestCase):
 
     def test_device_manifest_enables_unity_and_optimizations(self):
         device = self._device_apps()
-        self.assertLessEqual(device["dfc"].stack_size, 4 * 1024)
+        dfc_app = device["dfc"]
+        self.assertLessEqual(dfc_app.stack_size, 4 * 1024)
+        self.assertEqual(len(dfc_app.fap_private_libs), 1)
+        app_lib = dfc_app.fap_private_libs[0]
+        self.assertEqual(app_lib.name, "dfc_flipper_unity")
+        self.assertEqual(app_lib.sources, ["unity_app.c"])
+        for flag in (
+            "-fwhole-program",
+            "-fno-function-sections",
+            "-fvisibility=hidden",
+            "-fmerge-all-constants",
+        ):
+            self.assertIn(flag, app_lib.cflags)
 
         for name, app in device.items():
             if name == "dfc":
@@ -80,10 +92,19 @@ class BuildTests(unittest.TestCase):
                 expected_wide = "0" if name.startswith("dfc_reader") else "1"
                 self.assertEqual(defines.get("TC_AES_WIDE_OPS"), expected_wide)
                 self.assertEqual(defines.get("DFC_PORT_RANDOM_NO_RETRY"), "1")
+                self.assertEqual(len(app.fap_private_libs), 1)
                 core_lib = app.fap_private_libs[0]
+                self.assertEqual(core_lib.name, "dfc_flipper_unity")
                 self.assertEqual(len(core_lib.sources), 1)
-                self.assertTrue(core_lib.sources[0].startswith("ports/flipper/unity_"))
-                self.assertIn("-fwhole-program", core_lib.cflags)
+                self.assertTrue(core_lib.sources[0].startswith("unity_"))
+                for flag in (
+                    "-mno-long-calls",
+                    "-fwhole-program",
+                    "-fno-function-sections",
+                    "-fvisibility=hidden",
+                    "-fmerge-all-constants",
+                ):
+                    self.assertIn(flag, core_lib.cflags)
                 if name.startswith("dfc_card_desfire"):
                     self.assertEqual(defines.get("DFC_BYTEBUF_IN_UNITY"), "1")
                 if name.startswith("dfc_reader"):

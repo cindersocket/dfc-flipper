@@ -91,6 +91,66 @@ loader_cdefines, loader_libraries = dfc_core_plugin(app_root, "loader")
 # emulated card without a radio. For the app, the card engines and the readers.
 LOOPBACK = [("DFC_ENABLE_LOOPBACK", "1")] if os.getenv("DFC_LOOPBACK") == "1" else []
 
+# On-device fbt/ufbt builds use unity TUs for both dfc.fap and every plugin to
+# eliminate cross-TU .fast.rel.text relocations, merge duplicate string literals,
+# and dead-strip unused helpers. Host tests set DFC_HOST_BUILD to keep per-file
+# sources for in-process codec+engine merging and per-file clang static analysis.
+USE_UNITY = not globals().get("DFC_HOST_BUILD", False)
+
+UNITY_CINCLUDES = [
+    ".",
+    "card_plugin",
+    "lib/dfc-core/src",
+    "lib/dfc-core/port",
+    "lib/tiny-crypto-c",
+    "lib/tiny-crypto-c/src",
+]
+
+APP_UNITY_CFLAGS = [
+    "-mlong-calls",
+    "-fwhole-program",
+    "-fno-function-sections",
+    "-fvisibility=hidden",
+    "-fmerge-all-constants",
+]
+
+PLUGIN_UNITY_CFLAGS = [
+    "-mno-long-calls",
+    "-fwhole-program",
+    "-fno-function-sections",
+    "-fvisibility=hidden",
+    "-fmerge-all-constants",
+    "-fno-partial-inlining",
+]
+
+APP_SOURCES = (
+    ["dfc_entry.c"]
+    if USE_UNITY
+    else [
+        "*.c",
+        "!dfc_entry.c",
+        "!lib",
+        "!port",
+        "!tests",
+        "!card_plugin",
+        "!reader_plugin",
+        "!text_plugin",
+    ]
+)
+
+APP_LIBRARIES = (
+    [
+        Lib(
+            cflags=APP_UNITY_CFLAGS,
+            name="dfc_flipper_unity",
+            sources=["unity_app.c"],
+            cincludes=UNITY_CINCLUDES,
+        )
+    ]
+    if USE_UNITY
+    else loader_libraries
+)
+
 App(
     appid="dfc",  # Must be unique
     name="DFC",  # Displayed in menus
@@ -107,17 +167,8 @@ App(
     fap_icon_assets="images",  # Image assets to compile for this application
     fap_file_assets="files",
     cdefines=loader_cdefines + LOOPBACK,
-    fap_private_libs=loader_libraries,
-    # The recursive glob would otherwise take in the plugins.
-    sources=[
-        "*.c",
-        "!lib",
-        "!port",
-        "!tests",
-        "!card_plugin",
-        "!reader_plugin",
-        "!text_plugin",
-    ],
+    fap_private_libs=APP_LIBRARIES,
+    sources=APP_SOURCES,
 )
 
 # App id, part of the core, sources, further definitions.
@@ -131,7 +182,7 @@ ENGINE_SOURCES = [
     "card_plugin/dfc_card_radio.c",
     "port/*.c",
 ]
-READER_SOURCES = ["reader_plugin/*.c", "port/*.c"]
+READER_SOURCES = ["reader_plugin/dfc_reader_plugin.c", "port/*.c"]
 READER = [
     ("DFC_ENABLE_READER", "1"),
     # Flipper's reader only sends native SelectApplication, Authenticate*, and
@@ -144,7 +195,7 @@ READER = [
     ("TC_DES_SBOX_MODE", "TC_DES_SBOX_MODE_CONSTANT_TIME"),
     ("TC_AES_WIDE_OPS", "0"),
 ]
-TEXT_SOURCES = ["text_plugin/*.c", "port/dfc_port_flipper.c"]
+TEXT_SOURCES = ["text_plugin/dfc_text_codec.c", "port/dfc_port_flipper.c"]
 TEXT_IMPORT = [("DFC_TEXT_IMPORT_PLUGIN", "1")]
 TEXT_EXPORT = [("DFC_TEXT_EXPORT_PLUGIN", "1")]
 ENTRY_POINTS = {
@@ -153,10 +204,12 @@ ENTRY_POINTS = {
     "desfire_reader": "dfc_card_plugin_ep",
     "text": "dfc_text_codec_ep",
 }
-# On-device fbt/ufbt builds use unity TUs for engine/reader plugins to eliminate
-# intra-plugin .fast.rel.text relocations; host tests set DFC_HOST_BUILD to keep
-# per-file sources for in-process codec+engine merging.
-USE_UNITY = not globals().get("DFC_HOST_BUILD", False)
+UNITY_PLUGIN_CONFIG = {
+    "desfire_codec": ("unity_card_codec.c", ["card_plugin/dfc_codec_ep.c"]),
+    "desfire_engine": ("unity_card_engine.c", ["card_plugin/dfc_card_ep.c"]),
+    "desfire_reader": ("unity_reader.c", ["card_plugin/dfc_card_ep.c"]),
+    "text": ("unity_text.c", ["text_plugin/dfc_text_ep.c"]),
+}
 
 # Functions in a manifest do not see its names, hence a table and a loop.
 for appid, core, plugin_sources, more_cdefines in (
@@ -180,16 +233,24 @@ for appid, core, plugin_sources, more_cdefines in (
     merged.update(more_cdefines)
     # The reader too, or an app with the link would take it for another version.
     merged.update(LOOPBACK if core in ("desfire_engine", "desfire_reader") else [])
-    if USE_UNITY and core == "desfire_engine":
-        merged["DFC_BYTEBUF_IN_UNITY"] = "1"
-        plugin_libraries[0].cflags = list(plugin_libraries[0].cflags) + [
-            "-fno-jump-tables",
-            "-fno-partial-inlining",
+    if USE_UNITY:
+        unity_file, ep_sources = UNITY_PLUGIN_CONFIG[core]
+        cflags = list(PLUGIN_UNITY_CFLAGS)
+        if core == "desfire_engine":
+            merged["DFC_BYTEBUF_IN_UNITY"] = "1"
+            cflags.append("-fno-jump-tables")
+        sources_for_app = ep_sources
+        libraries_for_app = [
+            Lib(
+                cflags=cflags,
+                name="dfc_flipper_unity",
+                sources=[unity_file],
+                cincludes=UNITY_CINCLUDES,
+            )
         ]
-    elif USE_UNITY and plugin_libraries:
-        plugin_libraries[0].cflags = list(plugin_libraries[0].cflags) + [
-            "-fno-partial-inlining",
-        ]
+    else:
+        sources_for_app = plugin_sources
+        libraries_for_app = plugin_libraries
     App(
         appid=appid,
         apptype=FlipperAppType.PLUGIN,
@@ -197,6 +258,6 @@ for appid, core, plugin_sources, more_cdefines in (
         requires=["dfc"],
         fal_embedded=True,
         cdefines=list(merged.items()),
-        sources=plugin_sources,
-        fap_private_libs=plugin_libraries,
+        sources=sources_for_app,
+        fap_private_libs=libraries_for_app,
     )

@@ -41,7 +41,7 @@ static DfcCardStatus parse_credential(
     return status;
 }
 
-static DfcCardStatus parse(
+static DfcCardStatus plugin_parse(
     DfcTextRead read,
     void* context,
     size_t size,
@@ -61,12 +61,12 @@ static DfcCardStatus parse(
     return status;
 }
 
-static const DfcTextCodecPlugin codec = {.parse = parse};
+static const DfcTextCodecPlugin codec = {.parse = plugin_parse};
 #define PLUGIN_ID DFC_TEXT_IMPORT_PLUGIN_ID
 
 #else
 
-static DfcCardStatus write(uint8_t* data, size_t length, DfcTextPut put, void* context) {
+static DfcCardStatus plugin_write(uint8_t* data, size_t length, DfcTextPut put, void* context) {
     DfcCredential* credential = dfc_try_alloc(sizeof(DfcCredential));
     if(!credential) return DfcCardOutOfMemory;
     memset(credential, 0, sizeof(*credential));
@@ -76,7 +76,7 @@ static DfcCardStatus write(uint8_t* data, size_t length, DfcTextPut put, void* c
     return dfc_card_status_of(status);
 }
 
-static const DfcTextCodecPlugin codec = {.write = write};
+static const DfcTextCodecPlugin codec = {.write = plugin_write};
 #define PLUGIN_ID DFC_TEXT_EXPORT_PLUGIN_ID
 
 #endif
@@ -87,6 +87,11 @@ static const FlipperAppPluginDescriptor descriptor = {
     .entry_point = &codec,
 };
 
+#ifdef DFC_UNITY_PLUGIN
+__attribute__((externally_visible)) const FlipperAppPluginDescriptor*
+    dfc_text_codec_ep_impl(void) {
+#else
 const FlipperAppPluginDescriptor* dfc_text_codec_ep(void) {
+#endif
     return &descriptor;
 }

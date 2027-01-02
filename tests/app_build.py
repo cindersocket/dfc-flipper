@@ -48,11 +48,19 @@ def core_sources(appid):
 
 
 def app_sources(appid):
+    patterns = apps()[appid].sources
+    excluded = {
+        path
+        for pattern in patterns
+        if pattern.startswith("!")
+        for path in ROOT.glob(pattern[1:])
+    }
     return [
         path
-        for pattern in apps()[appid].sources
+        for pattern in patterns
         if not pattern.startswith("!")
         for path in sorted(ROOT.glob(pattern))
+        if path not in excluded
     ]
 
 

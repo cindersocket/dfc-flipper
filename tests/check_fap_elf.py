@@ -51,23 +51,35 @@ SUPPORTED_RELOC_TYPES = {
 THUMB_BRANCH_RELOCS = {10, 30}
 
 # Section size regression budgets (bytes) for release artifacts.
-# Limits leave headroom for future fixes while catching unity-build or `.code2`
-# split regressions immediately.
+# Limits leave headroom for future fixes while catching unity-build, `.rodata`,
+# or `.code2` split regressions immediately.
 MAX_EXEC_SECTION_BUDGETS = {
-    "dfc.fap": 16 * 1024,
-    "dfc_card_desfire_ev1.fal": 34 * 1024,
-    "dfc_card_desfire.fal": 42 * 1024,
-    "dfc_card_desfire_full.fal": 52 * 1024,
-    "dfc_reader_ev1.fal": 20 * 1024,
-    "dfc_reader.fal": 23 * 1024,
-    "dfc_reader_full.fal": 24 * 1024,
-    "dfc_codec_desfire_ev1.fal": 15 * 1024,
-    "dfc_codec_desfire.fal": 15 * 1024,
-    "dfc_codec_desfire_full.fal": 21 * 1024,
-    "dfc_text_import.fal": 18 * 1024,
-    "dfc_text_export.fal": 18 * 1024,
+    "dfc.fap": 11500,
+    "dfc_card_desfire_ev1.fal": 32 * 1024,
+    "dfc_card_desfire.fal": 40 * 1024,
+    "dfc_card_desfire_full.fal": 50 * 1024,
+    "dfc_reader_ev1.fal": 18 * 1024,
+    "dfc_reader.fal": 21 * 1024,
+    "dfc_reader_full.fal": 22 * 1024,
+    "dfc_codec_desfire_ev1.fal": 14 * 1024,
+    "dfc_codec_desfire.fal": 14 * 1024,
+    "dfc_codec_desfire_full.fal": 20 * 1024,
+    "dfc_text_import.fal": 16 * 1024,
+    "dfc_text_export.fal": 14 * 1024,
     "dfc_text_import_full.fal": 22 * 1024,
-    "dfc_text_export_full.fal": 22 * 1024,
+    "dfc_text_export_full.fal": 21 * 1024,
+}
+MAX_RODATA_BUDGETS = {
+    "dfc.fap": 3200,
+    "dfc_card_desfire_ev1.fal": 3328,
+    "dfc_card_desfire.fal": 3328,
+    "dfc_card_desfire_full.fal": 3456,
+    "dfc_codec_desfire_ev1.fal": 800,
+    "dfc_codec_desfire.fal": 800,
+    "dfc_codec_desfire_full.fal": 850,
+    "dfc_reader_ev1.fal": 960,
+    "dfc_reader.fal": 960,
+    "dfc_reader_full.fal": 960,
 }
 REQUIRE_CODE2 = {
     "dfc_card_desfire_ev1.fal",
@@ -75,11 +87,28 @@ REQUIRE_CODE2 = {
     "dfc_card_desfire_full.fal",
 }
 MAX_FAST_REL_BUDGETS = {
-    "dfc.fap": 8 * 1024,
-    "dfc_card_desfire_ev1.fal": 6500,
-    "dfc_card_desfire.fal": 7 * 1024,
-    "dfc_card_desfire_full.fal": 9 * 1024,
+    "dfc.fap": 4200,
+    "dfc_card_desfire_ev1.fal": 5200,
+    "dfc_card_desfire.fal": 5800,
+    "dfc_card_desfire_full.fal": 7900,
+    "dfc_codec_desfire_ev1.fal": 800,
+    "dfc_codec_desfire.fal": 800,
+    "dfc_codec_desfire_full.fal": 1000,
+    "dfc_reader_ev1.fal": 1050,
+    "dfc_reader.fal": 1150,
+    "dfc_reader_full.fal": 1150,
+    "dfc_text_export.fal": 1000,
+    "dfc_text_export_full.fal": 1300,
+    "dfc_text_import.fal": 1450,
+    "dfc_text_import_full.fal": 1850,
 }
+MAX_FILE_SIZE_BUDGETS = {
+    "dfc.fap": 565 * 1024,
+}
+MAX_APP_STACK_SIZE = 4 * 1024
+# Unity builds resolve all internal calls within .text at assembly time, leaving
+# at most 1 intra-.text Thumb branch (from the tiny entry-point stub to *_impl).
+MAX_INTRA_TEXT_BRANCH_RELOCS = 1
 
 
 @dataclass(frozen=True)
@@ -309,6 +338,12 @@ def verify_app_version(
         elif meta[:4] != b"HDGR":
             errors.append(f"{path.name}: unexpected .fapmeta magic {meta[:4]!r}")
         else:
+            stack_size = struct.unpack_from("<H", meta, 14)[0]
+            if stack_size == 0 or stack_size > MAX_APP_STACK_SIZE:
+                errors.append(
+                    f"{path.name}: .fapmeta stack_size {stack_size} B exceeds budget "
+                    f"{MAX_APP_STACK_SIZE} B"
+                )
             packed_version = struct.unpack_from("<I", meta, 16)[0]
             got_major = (packed_version >> 16) & 0xFFFF
             got_minor = packed_version & 0xFFFF
@@ -342,6 +377,9 @@ def verify_elf(
 
     symtabs = {sec.index: _parse_symbols(raw, sections, sec) for sec in sections if sec.sh_type == SHT_SYMTAB}
     reloc_count = 0
+    text_sec = by_name.get(".text")
+    text_idx = text_sec.index if text_sec is not None else -1
+    intra_text_branches = 0
 
     for sec in sections:
         if sec.name.startswith((".ARM.", ".rel.ARM.", ".fast.rel.ARM.")):
@@ -382,6 +420,8 @@ def verify_elf(
                     continue
                 sym = symbols[sym_idx]
                 if rel_type in THUMB_BRANCH_RELOCS and sym.st_shndx != SHN_UNDEF:
+                    if target.index == text_idx and sym.st_shndx == text_idx:
+                        intra_text_branches += 1
                     if sym.st_type == STT_SECTION:
                         errors.append(
                             f"{sec.name}[{i}]: {SUPPORTED_RELOC_TYPES[rel_type]} at 0x{r_offset:x} "
@@ -421,6 +461,11 @@ def verify_elf(
 
     if path.name in REQUIRE_CODE2 and code2_size == 0:
         errors.append(f"{path.name}: expected non-empty .code2 section for split load")
+    if path.name in MAX_EXEC_SECTION_BUDGETS and intra_text_branches > MAX_INTRA_TEXT_BRANCH_RELOCS:
+        errors.append(
+            f"{path.name}: {intra_text_branches} intra-.text Thumb branch relocations "
+            f"exceed unity-TU limit {MAX_INTRA_TEXT_BRANCH_RELOCS}"
+        )
     if path.name == "dfc.fap":
         errors.extend(verify_app_version(path, raw, by_name, repo_root=repo_root))
 
@@ -430,10 +475,20 @@ def verify_elf(
             errors.append(
                 f"{path.name}: largest executable section {max_exec} B exceeds budget {max_exec_limit} B"
             )
+        rodata_limit = MAX_RODATA_BUDGETS.get(path.name)
+        if rodata_limit is not None and rodata_size > rodata_limit:
+            errors.append(
+                f"{path.name}: .rodata total {rodata_size} B exceeds budget {rodata_limit} B"
+            )
         fast_rel_limit = MAX_FAST_REL_BUDGETS.get(path.name)
         if fast_rel_limit is not None and fast_rel_size > fast_rel_limit:
             errors.append(
                 f"{path.name}: .fast.rel total {fast_rel_size} B exceeds budget {fast_rel_limit} B"
+            )
+        file_size_limit = MAX_FILE_SIZE_BUDGETS.get(path.name)
+        if file_size_limit is not None and len(raw) > file_size_limit:
+            errors.append(
+                f"{path.name}: artifact file size {len(raw)} B exceeds budget {file_size_limit} B"
             )
 
     summary = ElfSummary(

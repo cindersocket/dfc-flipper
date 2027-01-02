@@ -58,12 +58,17 @@ static bool has_key(const DfcCredential* credential, const DfcApplication* app) 
 }
 
 static void card_describe(const void* card, DfcCardDescription* description) {
+    static const char hex[] = "0123456789ABCDEF";
     const DfcCredential* credential = card;
     const DfcApplication* app = dfc_credential_get_primary_application_const(credential);
-    int at = snprintf(description->uid, sizeof(description->uid), "UID: ");
-    for(size_t i = 0; i < credential->uid_len; i++)
-        at += snprintf(
-            description->uid + at, sizeof(description->uid) - at, "%02X", credential->uid[i]);
+    memcpy(description->uid, "UID: ", 5);
+    size_t at = 5;
+    for(size_t i = 0; i < credential->uid_len && at + 2 < sizeof(description->uid); i++) {
+        const uint8_t b = credential->uid[i];
+        description->uid[at++] = hex[b >> 4];
+        description->uid[at++] = hex[b & 0x0Fu];
+    }
+    description->uid[at] = '\0';
     if(app)
         snprintf(
             description->summary[0],
@@ -102,6 +107,11 @@ static const FlipperAppPluginDescriptor descriptor = {
     .entry_point = &codec,
 };
 
+#ifdef DFC_UNITY_PLUGIN
+__attribute__((externally_visible)) const FlipperAppPluginDescriptor*
+    dfc_card_codec_ep_impl(void) {
+#else
 const FlipperAppPluginDescriptor* dfc_card_codec_ep(void) {
+#endif
     return &descriptor;
 }

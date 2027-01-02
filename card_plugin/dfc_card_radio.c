@@ -8,15 +8,11 @@
 #include <lib/nfc/protocols/iso14443_3a/iso14443_3a.h>
 #include <toolbox/bit_buffer.h>
 
-struct DfcRadio {
-    Nfc* nfc;
-    const DfcRadioCard* handlers;
-    void* card;
-#if !defined(__arm__)
-    BitBuffer* tx;
+#ifdef DFC_BYTEBUF_IN_UNITY
+#define DFC_RADIO_COLD __attribute__((section(".code2"), noinline))
+#else
+#define DFC_RADIO_COLD
 #endif
-    bool sent;
-};
 
 void dfc_radio_send(DfcRadio* radio, const uint8_t* data, size_t bits) {
     if(bits == 0 || bits > DFC_RADIO_FRAME_MAX * 8) return;
@@ -35,7 +31,7 @@ void dfc_radio_send(DfcRadio* radio, const uint8_t* data, size_t bits) {
 // Readies the card for the next wake-up. A random UID may be a new one by then.
 static bool arm(DfcRadio* radio) {
     DfcRadioIdentity identity;
-    if(!radio->handlers->select(radio->card, &identity)) return false;
+    if(!dfc_radio_card_select(radio->card, &identity)) return false;
     return nfc_iso14443a_listener_set_col_res_data(
                radio->nfc, identity.uid, identity.uid_length, identity.atqa, identity.sak) ==
            NfcErrorNone;
@@ -44,7 +40,7 @@ static bool arm(DfcRadio* radio) {
 static NfcCommand radio_callback(NfcEvent event, void* context) {
     DfcRadio* radio = context;
     if(event.type == NfcEventTypeFieldOff) {
-        radio->handlers->field_off(radio->card);
+        dfc_radio_card_field_off(radio->card);
         arm(radio);
         return NfcCommandSleep;
     }
@@ -52,7 +48,7 @@ static NfcCommand radio_callback(NfcEvent event, void* context) {
 
     radio->sent = false;
     const BitBuffer* rx = event.data.buffer;
-    if(!radio->handlers->receive(
+    if(!dfc_radio_card_receive(
            radio->card, radio, bit_buffer_get_data(rx), bit_buffer_get_size(rx))) {
         arm(radio);
         return NfcCommandSleep;
@@ -61,15 +57,10 @@ static NfcCommand radio_callback(NfcEvent event, void* context) {
     return radio->sent ? NfcCommandContinue : NfcCommandReset;
 }
 
-DfcRadio* dfc_radio_start(Nfc* nfc, const DfcRadioCard* handlers, void* card) {
-    DfcRadio* radio = dfc_try_alloc(sizeof(DfcRadio));
-    if(!radio) return NULL;
-    *radio = (DfcRadio){.nfc = nfc, .handlers = handlers, .card = card};
+DFC_RADIO_COLD bool dfc_radio_start(DfcRadio* radio, Nfc* nfc, void* card) {
+    *radio = (DfcRadio){.nfc = nfc, .card = card};
 #if !defined(__arm__)
-    if(memmgr_heap_get_max_free_block() < 1024u) {
-        free(radio);
-        return NULL;
-    }
+    if(memmgr_heap_get_max_free_block() < 1024u) return false;
     radio->tx = bit_buffer_alloc(DFC_RADIO_FRAME_MAX);
 #endif
     nfc_set_fdt_listen_fc(nfc, ISO14443_3A_FDT_LISTEN_FC);
@@ -77,15 +68,18 @@ DfcRadio* dfc_radio_start(Nfc* nfc, const DfcRadioCard* handlers, void* card) {
     const bool armed = arm(radio);
     // Started even so, because only a running worker can be stopped again.
     nfc_start(nfc, radio_callback, radio);
-    if(armed) return radio;
+    radio->running = true;
+    if(armed) return true;
     dfc_radio_stop(radio);
-    return NULL;
+    return false;
 }
 
-void dfc_radio_stop(DfcRadio* radio) {
+DFC_RADIO_COLD void dfc_radio_stop(DfcRadio* radio) {
+    if(!radio->running) return;
     nfc_stop(radio->nfc);
 #if !defined(__arm__)
     bit_buffer_free(radio->tx);
+    radio->tx = NULL;
 #endif
-    free(radio);
+    radio->running = false;
 }

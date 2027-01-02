@@ -377,6 +377,11 @@ static const FlipperAppPluginDescriptor descriptor = {
     .entry_point = &engine,
 };
 
+#ifdef DFC_UNITY_PLUGIN
+__attribute__((externally_visible)) const FlipperAppPluginDescriptor*
+    dfc_card_plugin_ep_impl(void) {
+#else
 const FlipperAppPluginDescriptor* dfc_card_plugin_ep(void) {
+#endif
     return &descriptor;
 }

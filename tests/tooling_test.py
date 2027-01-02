@@ -287,14 +287,14 @@ class CheckFapElfTests(unittest.TestCase):
             (root / "application.fam").write_text('App(appid="dfc", fap_version="2.0.0")\n')
             (root / "dfc_i.h").write_text('#define DFC_VERSION "2.0.0"\n')
 
-            def make_fapmeta(major: int, minor: int) -> bytes:
+            def make_fapmeta(major: int, minor: int, stack_size: int = 4096) -> bytes:
                 return struct.pack(
                     "<4sIIhhI32s?32s",
                     b"HDGR",
                     1,
                     (88 << 16) | 2,
                     7,
-                    5120,
+                    stack_size,
                     (major << 16) | minor,
                     b"DFC",
                     False,
@@ -314,7 +314,7 @@ class CheckFapElfTests(unittest.TestCase):
             _, errors = checker.verify_elf(good, check_budgets=True, repo_root=root)
             self.assertEqual(errors, [])
 
-            # Mismatched .fapmeta version and stale About .rodata title must fail.
+            # Mismatched .fapmeta version, oversized stack, and stale About .rodata must fail.
             bad = root / "dfc.fap"
             bad.write_bytes(
                 _build_minimal_arm_elf(
@@ -322,13 +322,14 @@ class CheckFapElfTests(unittest.TestCase):
                     sym_type=2,
                     rel_type=10,
                     rodata_bytes=b"DFC 1.1.1\x00",
-                    fapmeta_bytes=make_fapmeta(1, 1),
+                    fapmeta_bytes=make_fapmeta(1, 1, stack_size=5120),
                 )
             )
             (root / "dfc_i.h").write_text('#define DFC_VERSION "1.1.1"\n')
             _, errors = checker.verify_elf(bad, check_budgets=True, repo_root=root)
             self.assertTrue(any("dfc_i.h DFC_VERSION" in e for e in errors), errors)
             self.assertTrue(any(".fapmeta app_version" in e for e in errors), errors)
+            self.assertTrue(any(".fapmeta stack_size" in e for e in errors), errors)
             self.assertTrue(any("About title" in e for e in errors), errors)
 
 
