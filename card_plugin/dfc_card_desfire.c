@@ -171,9 +171,14 @@ DFC_COLD_CODE static bool on_select(void* context, DfcRadioIdentity* identity) {
     return true;
 }
 
-// The core answers this for an EV1, as captured. For the others the plugin does. The
-// radio stays at 106 kbit/s, so that is all a reader may choose.
-static bool is_usable_pps(const uint8_t* frame, size_t length) {
+// The core answers this for an EV1, as captured. For the others the plugin does.
+// Only accept PPS as the first block after RATS, with the active CID, at 106 kbit/s.
+static bool
+    is_usable_pps(const DfcVirtualPiccSession* session, const uint8_t* frame, size_t length) {
+    const bool first_block = session->picc_sequence == 0 && session->last_picc_block_len == 1 &&
+                             session->last_picc_block[0] ==
+                                 (DFC_ISO_DEP_I_BLOCK | DFC_ISO_DEP_SEQUENCE_BIT);
+    if(!first_block || (frame[0] & 0x0F) != session->iso_dep_cid) return false;
     return (length == 2 && frame[1] == (DFC_ISO_DEP_PPS0 & 0x0F)) ||
            (length == 3 && frame[1] == DFC_ISO_DEP_PPS0 && frame[2] == 0x00);
 }
@@ -215,7 +220,7 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
 #endif
     if(was_active && dfc_iso_dep_is_pps(data[0]) &&
        card->credential->card.generation != DfcGenerationEv1) {
-        if(is_usable_pps(data, length)) {
+        if(is_usable_pps(card->session, data, length)) {
             reply[0] = data[0];
             send(radio, reply, 1);
         }
@@ -251,6 +256,8 @@ static bool on_receive(void* context, DfcRadio* radio, const uint8_t* data, size
         timing_add(&card->timings[kind + 1], DWT->CYCCNT - prepared);
         const DfcEmulator* emulator = card->session->emulator;
         card->read_chain_active = emulator->pending_chain_offset < emulator->pending_chain_len;
+    } else if(was_active) {
+        card->read_chain_active = false;
     }
 #if DFC_DEBUG_TIMING
     if(was_active) log_timing(card, data, length, reply, reply_length, prepared - started);

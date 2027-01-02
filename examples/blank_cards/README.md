@@ -21,11 +21,14 @@ text plugin is not loaded for it.
 ## `blank-ev3-8k-door`: pre-provisioned for the door reader
 
 A plain enrollment writes the card's application, file and keys — but **not** the
-PICC-level **proximity-check** configuration. A door/operational reader runs an
-anti-relay proximity check (PCDC); without that config the final `VerifyPC` MAC can
-never match and the door stays closed, even though the application is correct.
+PICC-level **proximity-check** configuration (`VCProximityKey` `0x21` and published
+timing/bitrate parameters). When a door/operational reader runs an unauthenticated
+(or D40/ISO) anti-relay proximity check (`PreparePC` / `ProximityCheck` / `VerifyPC`)
+before EV2 authentication, it uses that PICC proximity config; without it,
+`PreparePC` returns `91 0B`. Inside an active EV2 (or EV1 AES) session, `VerifyPC`
+instead uses the session MAC key (`KSesAuthMAC` / EV1 AES session key).
 
-`blank-ev3-8k-door` carries the proximity config up front:
+`blank-ev3-8k-door` carries the default factory proximity config up front:
 
 ```
 PICC Proximity Key: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -35,17 +38,20 @@ PICC Proximity Bitrate: 00
 ```
 
 Enroll this blank and the reader writes the application on top while the proximity
-config survives, so the enrolled card opens the door. Confirmed on hardware against a
-genuine enrollment reader + door reader.
+config survives, so both unauthenticated and EV2-session proximity checks work.
+Confirmed on hardware against a genuine enrollment reader + door reader.
 
 What a door reader checks, in order (the application is only the middle gate):
 
-1. **RF identity** — genuine-NXP `SAK 0x24` + `ATS TA1` + a WUPA re-wake. This comes
-   from a patched Flipper NFC firmware, not from the credential.
+1. **RF identity** — genuine-NXP `SAK 0x24` + `ATS TA1` + a WUPA re-wake. Custom
+   `PICC ATS` (with `TA1`, `FSCI=5`, `FWI>=8`, no NAD) and `PICC SAK` fields can
+   also be placed in `.dfc`, while low-level radio/anticollision behavior depends
+   on Flipper NFC firmware.
 2. **Application auth** — `SelectApplication` then `AuthenticateEV2First` on the
    enrolled app. Written by the enrollment reader.
-3. **Proximity check** — `PreparePC`/`ProximityCheck`/`VerifyPC`. Needs the PICC
-   proximity config above.
+3. **Proximity check** — `PreparePC` / `ProximityCheck` / `VerifyPC`. Uses the PICC
+   proximity config above when unauthenticated, or `KSesAuthMAC` when inside an
+   active EV2 session.
 
 ## Regenerate a `.dfcb`
 

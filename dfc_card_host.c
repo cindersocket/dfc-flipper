@@ -71,33 +71,41 @@ void dfc_card_host_close(DfcCardHost* host) {
 }
 
 static DfcLoadStatus
-    run(DfcCardHost* host, const char* plugin, Nfc* nfc, DfcCardNotify notify, void* context) {
+    run(DfcCardHost* host, const char* plugin, DfcCardNotify notify, void* context) {
 #if DFC_ENABLE_LOOPBACK
     furi_assert(!host->running && !host->attached);
 #else
     furi_assert(!host->running);
 #endif
+    furi_assert(!host->nfc);
     if(!host->card) return DfcLoadOpenFailed;
     if(!plugin) return DfcLoadUnsupportedFeature;
+    // Open the plugin BEFORE allocating the ~9 KB Nfc worker so the ELF loader's
+    // transient tables see the full contiguous heap (strict LIFO on stop).
     DfcLoadStatus status =
         dfc_plugin_open(&host->engine, plugin, DFC_CARD_PLUGIN_ID, DFC_CARD_PLUGIN_API_VERSION);
     if(status != DfcLoadOk) return status;
+    if(memmgr_heap_get_max_free_block() >= 10u * 1024u) host->nfc = nfc_alloc();
+    if(!host->nfc) {
+        dfc_plugin_close(&host->engine);
+        return DfcLoadOutOfMemory;
+    }
     DfcCardStatus card_status = DfcCardMalformed;
     host->running =
-        engine_of(host)->start(host->card, host->layout, nfc, notify, context, &card_status);
+        engine_of(host)->start(host->card, host->layout, host->nfc, notify, context, &card_status);
     if(host->running) return DfcLoadOk;
+    nfc_free(host->nfc);
+    host->nfc = NULL;
     dfc_plugin_close(&host->engine);
     return dfc_load_status_of_card(card_status);
 }
 
-DfcLoadStatus
-    dfc_card_host_start(DfcCardHost* host, Nfc* nfc, DfcCardNotify notify, void* context) {
-    return run(host, host->build ? host->build->engine : NULL, nfc, notify, context);
+DfcLoadStatus dfc_card_host_start(DfcCardHost* host, DfcCardNotify notify, void* context) {
+    return run(host, host->build ? host->build->engine : NULL, notify, context);
 }
 
-DfcLoadStatus
-    dfc_card_host_read(DfcCardHost* host, Nfc* nfc, DfcCardNotify notify, void* context) {
-    return run(host, host->build ? host->build->reader : NULL, nfc, notify, context);
+DfcLoadStatus dfc_card_host_read(DfcCardHost* host, DfcCardNotify notify, void* context) {
+    return run(host, host->build ? host->build->reader : NULL, notify, context);
 }
 
 void dfc_card_host_stop(DfcCardHost* host, bool keep_timings) {
@@ -116,6 +124,10 @@ void dfc_card_host_stop(DfcCardHost* host, bool keep_timings) {
     }
     if(engine_of(host)->stop(host->running)) host->unsaved = true;
     host->running = NULL;
+    if(host->nfc) {
+        nfc_free(host->nfc);
+        host->nfc = NULL;
+    }
     dfc_plugin_close(&host->engine);
 }
 

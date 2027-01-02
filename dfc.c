@@ -127,19 +127,6 @@ bool dfc_save_card(Dfc* dfc, const char* name) {
     return saved;
 }
 
-bool dfc_radio_take(Dfc* dfc) {
-    if(dfc->nfc) return true;
-    if(memmgr_heap_get_max_free_block() < 10u * 1024u) return false;
-    dfc->nfc = nfc_alloc();
-    return dfc->nfc != NULL;
-}
-
-void dfc_radio_leave(Dfc* dfc) {
-    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
-    if(dfc->nfc) nfc_free(dfc->nfc);
-    dfc->nfc = NULL;
-}
-
 void dfc_detach_lazy_view(Dfc* dfc, DfcView view) {
     // Removing the active view calls view_dispatcher_set_current_view(vd, NULL),
     // which calls view_dispatcher_stop() and exits the app on the next loop tick.
@@ -284,7 +271,7 @@ void dfc_free(Dfc* dfc) {
     // The loader can close the app in any scene, and only leaving the scene stops
     // what it started.
     if(dfc->scene_manager) scene_manager_stop(dfc->scene_manager);
-    dfc_radio_leave(dfc);
+    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
     dfc_hardware_profile_write(dfc);
     dfc_card_host_close(&dfc->card);
 

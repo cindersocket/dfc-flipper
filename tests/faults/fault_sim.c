@@ -274,7 +274,7 @@ PluginManagerError plugin_manager_load_single(PluginManager* manager, const char
     // So do the file picker and lazy scene views (Submenu, Widget, TextInput).
     if(browsers_held) problem("%s is loaded while the file picker is held", name);
     if(lazy_views_held) problem("%s is loaded while a lazy view is held", name);
-    if(engine && !radios_held && !link_registered) problem("%s is loaded without the radio", name);
+    if(radios_held) problem("%s is loaded while the radio is held", name);
     if(text)
         texts_loaded++;
     else
@@ -298,6 +298,7 @@ void plugin_manager_free(PluginManager* manager) {
         }
         furi_check(!radio.callback || !"a plugin is unloaded while the radio runs");
         furi_check(!polling || !"a plugin is unloaded while the reader runs");
+        if(radios_held) problem("a plugin is unloaded while the radio is still held");
         dlclose(manager->library);
         // Otherwise a stale pointer into it would go unnoticed.
         furi_check(!dlopen(manager->path, RTLD_NOW | RTLD_NOLOAD));
@@ -969,13 +970,13 @@ struct Nfc {
 };
 Nfc* nfc_alloc(void) {
     if(radios_held++) problem("the radio is taken twice");
-    if(cards_loaded) problem("the radio is taken behind a plugin, which splits the heap");
+    if(!cards_loaded) problem("the radio is taken before its plugin is loaded");
     return NEW(Nfc, "nfc");
 }
 void nfc_free(Nfc* nfc) {
     furi_check(!radio.callback);
     radios_held--;
-    if(cards_loaded) problem("the radio is given up before its plugin is unloaded");
+    if(!cards_loaded) problem("the radio is given up after its plugin was unloaded");
     END(nfc);
 }
 void nfc_config(Nfc* nfc, NfcMode mode, NfcTech tech) {

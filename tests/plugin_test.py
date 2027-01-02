@@ -425,6 +425,207 @@ class PluginTests(unittest.TestCase):
         events = session.close()
         self.assertIn("changed 1", events)
 
+    def test_door_blank_proximity_check_and_enrollment_lifecycle(self):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.cmac import CMAC
+
+        def aes_cmac8(key: bytes, msg: bytes) -> bytes:
+            mac = CMAC(algorithms.AES(key))
+            mac.update(msg)
+            full = mac.finalize()
+            return bytes(full[1::2])
+
+        def wrap(ins: int, data: bytes = b"") -> bytes:
+            if not data:
+                return bytes([0x90, ins, 0x00, 0x00, 0x00])
+            return bytes([0x90, ins, 0x00, 0x00, len(data)]) + data + b"\x00"
+
+        def make_sender(session):
+            block = [0]
+
+            def send_apdu(payload: bytes) -> bytes:
+                reply = bytes.fromhex(
+                    session.send(framed([0x02 | block[0], *payload])).strip("- ")
+                )
+                block[0] ^= 1
+                result = bytearray()
+                while True:
+                    result.extend(reply[1:-2])
+                    if not (reply[0] & 0x10):
+                        return bytes(result)
+                    reply = bytes.fromhex(
+                        session.send(framed([0xA2 | block[0]])).strip("- ")
+                    )
+                    block[0] ^= 1
+
+            return send_apdu, block
+
+        # 1) Unauthenticated proximity checks + error boundaries on blank-ev3-8k-door.dfcb
+        zero_key = bytes(16)
+        session = self.card("desfire", "ev3-8k-door")
+        session.send(framed([0xE0, 0x80]))
+        send_apdu, block = make_sender(session)
+
+        for splits in ((2, 2, 2, 2), (3, 5)):
+            prep = send_apdu(wrap(0xF0))
+            self.assertEqual(prep, bytes.fromhex("010320009190"))
+            published = prep[:-2]
+            transcript = bytearray()
+            offset = 0
+            for n in splits:
+                rnd_c = bytes((0xA0 + offset + i) & 0xFF for i in range(n))
+                reply = send_apdu(wrap(0xF2, bytes([n]) + rnd_c))
+                self.assertEqual(reply[-2:], b"\x91\x90")
+                self.assertEqual(len(reply) - 2, n)
+                transcript.extend(reply[:-2])
+                transcript.extend(rnd_c)
+                offset += n
+            reader_mac = aes_cmac8(zero_key, b"\xFD" + published + bytes(transcript))
+            expected_card_mac = aes_cmac8(zero_key, b"\x90" + published + bytes(transcript))
+            verify = send_apdu(wrap(0xFD, reader_mac))
+            self.assertEqual(verify, expected_card_mac + b"\x91\x90")
+
+        # Error boundaries: premature VerifyPC -> 91 0B; invalid round len -> 91 0C;
+        # overflow -> 91 07; length mismatch -> 91 7E.
+        self.assertEqual(send_apdu(wrap(0xF0))[-2:], b"\x91\x90")
+        self.assertEqual(send_apdu(wrap(0xFD, bytes(8))), b"\x91\x0B")
+        self.assertEqual(send_apdu(wrap(0xF0))[-2:], b"\x91\x90")
+        self.assertEqual(send_apdu(wrap(0xF2, b"\x00")), b"\x91\x0C")
+        self.assertEqual(send_apdu(wrap(0xF0))[-2:], b"\x91\x90")
+        self.assertEqual(send_apdu(wrap(0xF2, b"\x05" + bytes(5)))[-2:], b"\x91\x90")
+        self.assertEqual(send_apdu(wrap(0xF2, b"\x04" + bytes(4))), b"\x91\x07")
+        self.assertEqual(send_apdu(wrap(0xF0))[-2:], b"\x91\x90")
+        self.assertEqual(send_apdu(wrap(0xF2, b"\x04\x01\x02")), b"\x91\x7E")
+
+        # Bad VerifyPC MAC returns 91 90 + 8 opaque bytes and latches 91 0B until reset.
+        prep = send_apdu(wrap(0xF0))
+        self.assertEqual(prep, bytes.fromhex("010320009190"))
+        rnd_c = bytes(range(1, 9))
+        pc = send_apdu(wrap(0xF2, b"\x08" + rnd_c))
+        self.assertEqual(pc[-2:], b"\x91\x90")
+        good_mac = aes_cmac8(zero_key, b"\xFD" + prep[:-2] + pc[:-2] + rnd_c)
+        bad_mac = bytes([good_mac[0] ^ 0xFF]) + good_mac[1:]
+        bad_verify = send_apdu(wrap(0xFD, bad_mac))
+        self.assertEqual(bad_verify[-2:], b"\x91\x90")
+        self.assertEqual(len(bad_verify), 10)
+        self.assertEqual(send_apdu(wrap(0x45)), b"\x91\x0B")
+
+        # Reset activation clears the failed-PC latch.
+        self.assertEqual(session.send("off"), "- sleep")
+        session.send(framed([0xE0, 0x80]))
+        block[0] = 0
+        self.assertEqual(send_apdu(wrap(0x45))[-2:], b"\x91\x00")
+
+        # 2) Enroll EV2 AES app + 16-byte file on blank-ev3-8k-door, save & round-trip via .dfc.
+        enrolled_data = bytes(range(0x30, 0x40))
+        self.assertEqual(send_apdu(wrap(0xCA, bytes([3, 2, 1, 0x0F, 0x81]))), b"\x91\x00")
+        self.assertEqual(send_apdu(wrap(0x5A, bytes([3, 2, 1]))), b"\x91\x00")
+        self.assertEqual(
+            send_apdu(wrap(0xCD, bytes([1, 0x01, 0xEE, 0x0E, 16, 0, 0]))), b"\x91\x00"
+        )
+        self.assertEqual(
+            send_apdu(wrap(0x3D, bytes([1, 0, 0, 0, 16, 0, 0]) + enrolled_data)), b"\x91\x00"
+        )
+        events = session.close()
+        self.assertIn("changed 1", events)
+
+        exported_text = self.text()
+        self.assertIn("PICC Proximity Option: 01", exported_text)
+        self.assertIn("PICC Proximity Published Response Time: 800", exported_text)
+        self.assertIn("PICC Proximity Bitrate: 00", exported_text)
+        reimported_dfc = self.work / "door-enrolled.dfc"
+        reimported_dfcb = self.work / "door-enrolled.dfcb"
+        reimported_dfc.write_text(exported_text)
+        self.assertEqual(self.convert("import", reimported_dfc, reimported_dfcb).returncode, 0)
+
+        # 3) Re-emulate reloaded door card: AuthenticateEV2First -> ProximityCheck uses
+        # KSesAuthMAC (not static key 0x21) and does NOT increment CmdCtr.
+        session2 = Session(self.work / "dfc_card_desfire", reimported_dfcb)
+        session2.send(framed([0xE0, 0x80]))
+        send2, _ = make_sender(session2)
+        self.assertEqual(send2(wrap(0x5A, bytes([3, 2, 1]))), b"\x91\x00")
+
+        step1 = send2(wrap(0x71, bytes([0x00, 0x00])))
+        self.assertEqual(step1[-2:], b"\x91\xAF")
+        self.assertEqual(len(step1), 18)
+        aes0 = Cipher(algorithms.AES(zero_key), modes.CBC(bytes(16)))
+        dec = aes0.decryptor()
+        rnd_b = dec.update(step1[:-2]) + dec.finalize()
+        rnd_a = bytes(range(0x51, 0x61))
+        rnd_b_rot = rnd_b[1:] + rnd_b[:1]
+        enc = aes0.encryptor()
+        token = enc.update(rnd_a + rnd_b_rot) + enc.finalize()
+        step2 = send2(wrap(0xAF, token))
+        self.assertEqual(step2[-2:], b"\x91\x00")
+        self.assertEqual(len(step2), 34)
+        dec2 = aes0.decryptor()
+        plain2 = dec2.update(step2[:-2]) + dec2.finalize()
+        ti = plain2[:4]
+        self.assertEqual(plain2[4:20], rnd_a[1:] + rnd_a[:1])
+
+        # Derive EV2 KSesAuthMAC (SV2 = 5A A5 00 01 00 80 || RndA[0..1] || (RndA[2..7]^RndB[0..5]) || RndB[6..15] || RndA[8..15])
+        sv2 = (
+            bytes.fromhex("5AA500010080")
+            + rnd_a[:2]
+            + bytes(a ^ b for a, b in zip(rnd_a[2:8], rnd_b[:6]))
+            + rnd_b[6:]
+            + rnd_a[8:]
+        )
+        cmac_sv2 = CMAC(algorithms.AES(zero_key))
+        cmac_sv2.update(sv2)
+        kses_mac = cmac_sv2.finalize()
+        self.assertNotEqual(kses_mac, zero_key)
+
+        prep = send2(wrap(0xF0))
+        self.assertEqual(prep, bytes.fromhex("010320009190"))
+        t2 = bytearray()
+        for idx in range(2):
+            rc = bytes((0x10 + idx * 4 + j) for j in range(4))
+            r = send2(wrap(0xF2, b"\x04" + rc))
+            self.assertEqual(r[-2:], b"\x91\x90")
+            t2.extend(r[:-2])
+            t2.extend(rc)
+        ev2_reader_mac = aes_cmac8(kses_mac, b"\xFD" + prep[:-2] + bytes(t2))
+        ev2_card_mac = aes_cmac8(kses_mac, b"\x90" + prep[:-2] + bytes(t2))
+        self.assertEqual(send2(wrap(0xFD, ev2_reader_mac)), ev2_card_mac + b"\x91\x90")
+
+        # Follow-up EV2 MAC'd GetKeySettings (0x45) still uses CmdCtr=0 (PC did not advance it).
+        ks_mac = aes_cmac8(kses_mac, b"\x45\x00\x00" + ti)
+        ks_reply = send2(wrap(0x45, ks_mac))
+        self.assertEqual(ks_reply[-2:], b"\x91\x00")
+        self.assertEqual(ks_reply[:2], b"\x0F\x81")
+        # ReadData back (0xBD) with EV2 MAC at CmdCtr=1.
+        rd_hdr = bytes([1, 0, 0, 0, 16, 0, 0])
+        rd_mac = aes_cmac8(kses_mac, b"\xBD\x01\x00" + ti + rd_hdr)
+        rd_reply = send2(wrap(0xBD, rd_hdr + rd_mac))
+        self.assertEqual(rd_reply[-2:], b"\x91\x00")
+        self.assertEqual(rd_reply[:16], enrolled_data)
+        session2.close()
+
+        # 4) EV1 build rejects PreparePC with 91 1C (ILLEGAL_COMMAND_CODE).
+        ev1 = self.card("desfire_ev1", "ev1-2k")
+        ev1.send(framed([0xE0, 0x80]))
+        send_ev1, _ = make_sender(ev1)
+        self.assertEqual(send_ev1(wrap(0xF0)), b"\x91\x1C")
+        ev1.close()
+
+    def test_ev3_pps_validation(self):
+        session = self.card("desfire", "ev3-8k-door")
+        # 2-byte PPS D0 01 right after RATS succeeds.
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(session.send(framed([0xD0, 0x01])).upper()[:2], "D0")
+        # Wrong CID (D1 11 00) and unsupported bitrate (D0 11 0A) are ignored silently.
+        self.assertEqual(session.send("off"), "- sleep")
+        session.send(framed([0xE0, 0x80]))
+        self.assertEqual(session.send(framed([0xD1, 0x11, 0x00])), "-")
+        self.assertEqual(session.send(framed([0xD0, 0x11, 0x0A])), "-")
+        # 3-byte 106 kbps PPS (D0 11 00) right after RATS succeeds.
+        self.assertEqual(session.send(framed([0xD0, 0x11, 0x00])).upper()[:2], "D0")
+        # After an I-block exchange, mid-session PPS must be ignored silently.
+        self.assertEqual(exchange(session, bytes.fromhex("9045000000"), 0)[-2:].hex(), "9100")
+        self.assertEqual(session.send(framed([0xD0, 0x11, 0x00])), "-")
+        session.close()
+
     def test_reader_reads_what_its_key_opens(self):
         content = bytes(i * 7 & 0xFF for i in range(700))
         for name, key_settings in (("DES", 0x01), ("3K3DES", 0x41), ("AES", 0x81)):

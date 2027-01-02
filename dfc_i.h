@@ -69,7 +69,6 @@ typedef struct {
     Widget* widget;
     FileBrowser* file_browser; // Only while the list of files is shown
 
-    Nfc* nfc; // Only while a scene uses the radio
     DfcCardHost card;
 
 #if DFC_ENABLE_LOOPBACK
@@ -107,11 +106,6 @@ DFC_SHORT_CALL bool dfc_load_card(Dfc* dfc, const char* path, char* message, siz
 // Saves the open card, as the loaded file when `name` is NULL, and closes it. It
 // stays open when that fails.
 DFC_SHORT_CALL bool dfc_save_card(Dfc* dfc, const char* name);
-
-// Allocates the radio worker before loading a plugin (keeping heap order LIFO)
-// and frees it after the plugin unloads.
-DFC_SHORT_CALL bool dfc_radio_take(Dfc* dfc);
-DFC_SHORT_CALL void dfc_radio_leave(Dfc* dfc);
 
 // Submenu, Widget and TextInput are kept only while a scene uses them, leaving
 // heap for plugins and card memory.
