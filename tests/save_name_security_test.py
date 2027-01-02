@@ -14,12 +14,14 @@ class SaveNameSecurityTests(unittest.TestCase):
         self.assertIn("char text_store[DFC_FILE_NAME_MAX_LENGTH + 1];", header)
 
     def test_loaded_name_is_copied_as_literal_text(self):
-        source = (ROOT / "dfc.c").read_text()
+        save_name = (ROOT / "scenes" / "dfc_scene_save_name.c").read_text()
+        app = (ROOT / "dfc.c").read_text()
         self.assertIn(
-            "strlcpy(dfc->text_store, text, sizeof(dfc->text_store));",
-            source,
+            "strlcpy(dfc->text_store, dfc->credential_name, sizeof(dfc->text_store));",
+            save_name,
         )
-        self.assertNotIn("vsnprintf(dfc->text_store", source)
+        self.assertNotIn("vsnprintf(dfc->text_store", save_name)
+        self.assertNotIn("vsnprintf(dfc->text_store", app)
 
     def test_save_uses_destination_capacity(self):
         source = (ROOT / "scenes" / "dfc_scene_save_name.c").read_text()

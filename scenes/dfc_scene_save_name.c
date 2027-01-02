@@ -21,7 +21,7 @@ void dfc_scene_save_name_on_enter(void* context) {
         name_generator_make_auto(dfc->text_store, sizeof(dfc->text_store), DFC_APP_FILE_PREFIX);
         dev_name_empty = true;
     } else {
-        dfc_text_store_set(dfc, dfc->credential_name);
+        strlcpy(dfc->text_store, dfc->credential_name, sizeof(dfc->text_store));
     }
     text_input_set_header_text(text_input, "Name the card");
     text_input_set_result_callback(

@@ -54,9 +54,3 @@ bool dfc_scene_blank_card_on_event(void* context, SceneManagerEvent event) {
     }
     return true;
 }
-
-void dfc_scene_blank_card_on_exit(void* context) {
-    Dfc* dfc = context;
-    dfc_submenu_leave(dfc);
-    popup_reset(dfc->popup);
-}

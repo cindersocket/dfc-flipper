@@ -1,6 +1,4 @@
-#include "dfc_scene.h"
-
-#include <furi.h>
+#include "../dfc_i.h"
 
 // Navigation trace. Each scene entry logs a unique marker ("scene <Id>") so a
 // serial log reconstructs the exact path through the UI, which an automated run
@@ -21,7 +19,7 @@
 
 // Wrap each generated on_enter handler so entering the scene logs its marker
 // first, then runs the real handler unchanged.
-#define ADD_SCENE(prefix, name, id)                           \
+#define ADD_SCENE(prefix, name, id, event_fn, exit_fn)        \
     static void dfc_scene_enter_trace_##name(void* context) { \
         FURI_LOG_I(DFC_NAV_TAG, "scene " #id);                \
         prefix##_scene_##name##_on_enter(context);            \
@@ -29,14 +27,14 @@
 #include "dfc_scene_config.h"
 #undef ADD_SCENE
 
-#define ADD_SCENE(prefix, name, id) dfc_scene_enter_trace_##name,
+#define ADD_SCENE(prefix, name, id, event_fn, exit_fn) dfc_scene_enter_trace_##name,
 void (*const dfc_on_enter_handlers[])(void*) = {
 #include "dfc_scene_config.h"
 };
 #undef ADD_SCENE
 #else
 // Generate scene on_enter handlers array
-#define ADD_SCENE(prefix, name, id) prefix##_scene_##name##_on_enter,
+#define ADD_SCENE(prefix, name, id, event_fn, exit_fn) prefix##_scene_##name##_on_enter,
 void (*const dfc_on_enter_handlers[])(void*) = {
 #include "dfc_scene_config.h"
 };
@@ -44,14 +42,14 @@ void (*const dfc_on_enter_handlers[])(void*) = {
 #endif
 
 // Generate scene on_event handlers array
-#define ADD_SCENE(prefix, name, id) prefix##_scene_##name##_on_event,
+#define ADD_SCENE(prefix, name, id, event_fn, exit_fn) event_fn,
 bool (*const dfc_on_event_handlers[])(void* context, SceneManagerEvent event) = {
 #include "dfc_scene_config.h"
 };
 #undef ADD_SCENE
 
 // Generate scene on_exit handlers array
-#define ADD_SCENE(prefix, name, id) prefix##_scene_##name##_on_exit,
+#define ADD_SCENE(prefix, name, id, event_fn, exit_fn) exit_fn,
 void (*const dfc_on_exit_handlers[])(void* context) = {
 #include "dfc_scene_config.h"
 };

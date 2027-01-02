@@ -8,18 +8,9 @@ void dfc_scene_read_success_on_enter(void* context) {
     dolphin_deed(DolphinDeedNfcReadSuccess);
 
     widget_add_button_element(widget, GuiButtonTypeLeft, "Save", dfc_widget_callback, dfc);
-
     widget_add_button_element(widget, GuiButtonTypeRight, "Emulate", dfc_widget_callback, dfc);
 
-    const DfcCardDescription* card = &dfc->card.description;
-    widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Card Read");
-    widget_add_string_element(widget, 64, 20, AlignCenter, AlignCenter, FontSecondary, card->uid);
-    widget_add_string_element(
-        widget, 64, 30, AlignCenter, AlignCenter, FontSecondary, card->summary[0]);
-    widget_add_string_element(
-        widget, 64, 40, AlignCenter, AlignCenter, FontSecondary, card->summary[1]);
-
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
+    dfc_scene_card_description_show(dfc, widget, "Card Read");
 }
 
 bool dfc_scene_read_success_on_event(void* context, SceneManagerEvent event) {
@@ -40,8 +31,4 @@ bool dfc_scene_read_success_on_event(void* context, SceneManagerEvent event) {
             dfc->scene_manager, DfcSceneSavedMenu);
     }
     return consumed;
-}
-
-void dfc_scene_read_success_on_exit(void* context) {
-    dfc_widget_leave(context);
 }

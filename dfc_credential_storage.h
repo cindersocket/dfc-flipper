@@ -9,6 +9,7 @@
 #include <stdbool.h>
 
 #include <furi.h>
+#include <storage/storage.h>
 
 #include "dfc_card_catalog.h"
 #include "dfc_paths.h"
@@ -18,6 +19,16 @@
 // The path the loaded credential came from, empty when none was loaded. Owned
 // by the storage module; the caller reads it and does not free it.
 DFC_SHORT_CALL FuriString* dfc_credential_storage_load_path(void);
+
+// The open Storage service handle owned by the storage module.
+DFC_SHORT_CALL Storage* dfc_credential_storage_handle(void);
+
+// Reads a small bundled asset under APP_ASSETS_PATH into a newly allocated
+// buffer with `head_pad` bytes reserved before the file bytes and `tail_pad`
+// zeroed bytes after (for example tail_pad=1 for NUL-terminated text).
+// Caller releases the returned pointer with free().
+DFC_SHORT_CALL uint8_t*
+    dfc_asset_read(const char* rel_path, size_t head_pad, size_t tail_pad, size_t* out_size);
 
 // Shows a storage error to the user through the application's dialog handle.
 DFC_SHORT_CALL void dfc_credential_storage_show_error(const char* message);

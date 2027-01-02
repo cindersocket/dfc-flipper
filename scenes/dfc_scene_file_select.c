@@ -61,8 +61,7 @@ static void dfc_scene_file_select_load(Dfc* dfc) {
 
     FuriString* filename = furi_string_alloc();
     path_extract_filename(dfc_credential_storage_load_path(), filename, true);
-    snprintf(
-        dfc->credential_name, sizeof(dfc->credential_name), "%s", furi_string_get_cstr(filename));
+    strlcpy(dfc->credential_name, furi_string_get_cstr(filename), sizeof(dfc->credential_name));
     furi_string_free(filename);
 
     char message[64];

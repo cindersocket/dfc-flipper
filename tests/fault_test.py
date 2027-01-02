@@ -192,6 +192,7 @@ class Run:
             (sandbox / "assets").mkdir()
             (sandbox / "assets/blank").symlink_to(BLANKS)
             (sandbox / "assets/about.txt").symlink_to(ROOT / "files/about.txt")
+            (sandbox / "assets/icons").symlink_to(ROOT / "files/icons")
             (sandbox / "assets/plugins").mkdir()
             for name in PLUGINS:
                 (sandbox / f"assets/plugins/{name}.fal").touch()

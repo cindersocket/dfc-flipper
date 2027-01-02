@@ -14,6 +14,7 @@
 #include <dialogs/dialogs.h>
 #include <dolphin/dolphin.h>
 #include <flipper_application/plugins/plugin_manager.h>
+#include <gui/icon_i.h>
 #include <gui/modules/file_browser.h>
 #include <gui/modules/validators.h>
 #include <lib/nfc/protocols/iso14443_4a/iso14443_4a_poller.h>
@@ -488,6 +489,7 @@ struct Popup {
     // The firmware keeps these pointers and draws them later.
     const char* header;
     const char* text;
+    const Icon* icon;
     PopupCallback callback;
     void* context;
 };
@@ -506,6 +508,7 @@ struct TextInput {
 };
 struct Widget {
     View view;
+    const Icon* icon;
     struct {
         ButtonCallback callback;
         void* context;
@@ -552,6 +555,7 @@ void popup_free(Popup* popup) {
 }
 void popup_reset(Popup* popup) {
     popup->header = popup->text = NULL;
+    popup->icon = NULL;
     popup->callback = NULL;
 }
 static void popup_says(const char* text) {
@@ -576,10 +580,9 @@ void popup_set_text(Popup* popup, const char* text, uint8_t x, uint8_t y, Align 
     popup_says(text);
 }
 void popup_set_icon(Popup* popup, uint8_t x, uint8_t y, const Icon* icon) {
-    UNUSED(popup);
     UNUSED(x);
     UNUSED(y);
-    UNUSED(icon);
+    popup->icon = icon;
 }
 void popup_set_timeout(Popup* popup, uint32_t milliseconds) {
     UNUSED(popup);
@@ -663,6 +666,7 @@ void widget_free(Widget* widget) {
     END(widget);
 }
 void widget_reset(Widget* widget) {
+    widget->icon = NULL;
     memset(widget->buttons, 0, sizeof(widget->buttons));
 }
 static volatile size_t drawn;
@@ -730,10 +734,10 @@ void widget_add_text_scroll_element(
     draw(text);
 }
 void widget_add_icon_element(Widget* widget, uint8_t x, uint8_t y, const Icon* icon) {
-    UNUSED(widget);
     UNUSED(x);
     UNUSED(y);
-    UNUSED(icon);
+    furi_check(icon);
+    widget->icon = icon;
 }
 
 struct FileBrowser {
@@ -745,14 +749,12 @@ struct FileBrowser {
     FileBrowserLoadItemCallback item;
     void* item_context;
 };
-struct Icon {
-    uint8_t frame[32];
-};
-const Icon I_Binary_10px, I_Nfc_10px, I_RFIDDolphinSend_97x61, I_RFIDDolphinReceive_97x61,
-    I_DolphinNice_96x59, I_RepoQr, I_DolphinMafia_115x62;
+static const uint8_t dummy_icon_pixels[32] = {0};
+static const uint8_t* const dummy_icon_frames[] = {dummy_icon_pixels};
+const Icon I_Binary_10px = {10, 10, 1, 0, dummy_icon_frames};
+const Icon I_Nfc_10px = {10, 10, 1, 0, dummy_icon_frames};
 const uint8_t* icon_get_frame_data(const Icon* icon, uint32_t frame) {
-    UNUSED(frame);
-    return icon->frame;
+    return icon->frames[frame];
 }
 FileBrowser* file_browser_alloc(FuriString* result_path) {
     FileBrowser* browser = NEW(FileBrowser, "file_browser");
@@ -1119,6 +1121,13 @@ uint32_t furi_get_tick(void) {
 uint32_t furi_kernel_get_tick_frequency(void) {
     return 1000u;
 }
+FuriThreadId furi_thread_get_current_id(void) {
+    return NULL;
+}
+uint32_t furi_thread_get_stack_space(FuriThreadId thread_id) {
+    UNUSED(thread_id);
+    return 2048u;
+}
 void furi_delay_ms(uint32_t milliseconds) {
     UNUSED(milliseconds);
 }
@@ -1130,6 +1139,8 @@ void dolphin_deed(DolphinDeed deed) {
 }
 const NotificationMessage message_blink_start_10 = {1}, message_blink_set_color_blue = {2},
                           message_do_not_reset = {3}, message_blink_stop = {4};
+const NotificationSequence sequence_blink_start_blue = {&message_blink_start_10, NULL};
+const NotificationSequence sequence_blink_stop = {&message_blink_stop, NULL};
 const NotificationSequence sequence_success = {NULL};
 const NotificationSequence sequence_error = {NULL};
 void notification_message(NotificationApp* app, const NotificationSequence* sequence) {
@@ -1296,6 +1307,12 @@ static void reader_frame(const char* hex, bool is_short) {
     radio.callback((NfcEvent){NfcEventTypeRxEnd, {&frame}}, radio.context);
 }
 
+static void draw_icon(const Icon* icon) {
+    if(!icon) return;
+    furi_check(icon->width > 0 && icon->height > 0 && icon->frame_count > 0 && icon->frames);
+    drawn += icon->width + icon->height + icon->frames[0][0];
+}
+
 // What the current view would draw, as the GUI thread does at any time.
 static void redraw(void) {
     if(!dispatcher || !dispatcher->current) return;
@@ -1303,6 +1320,10 @@ static void redraw(void) {
         const Popup* popup = (const Popup*)dispatcher->current;
         draw(popup->header);
         draw(popup->text);
+        draw_icon(popup->icon);
+    } else if(dispatcher->current->kind == KindWidget) {
+        const Widget* widget = (const Widget*)dispatcher->current;
+        draw_icon(widget->icon);
     } else if(dispatcher->current->kind == KindTextInput) {
         draw(((const TextInput*)dispatcher->current)->header);
     }

@@ -82,9 +82,3 @@ bool dfc_scene_mutation_save_on_event(void* context, SceneManagerEvent event) {
 
     return consumed;
 }
-
-void dfc_scene_mutation_save_on_exit(void* context) {
-    Dfc* dfc = context;
-    dfc_submenu_leave(dfc);
-    popup_reset(dfc->popup);
-}

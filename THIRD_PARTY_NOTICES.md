@@ -36,9 +36,10 @@ individual components can carry different terms. Preserve the notices for the
 specific SDK/firmware revision and any code copied or adapted from it.
 No Flipper licensing exception is assumed for this application.
 
-The `images/` dolphin and NFC artwork was inherited in the initial import
-(`1b7cc79`) from the official Flipper Zero firmware repository. Each file is an
-exact historical firmware blob:
+The `images/` and `icon_sources/` (compiled to `files/icons/*.ficon`) dolphin
+and NFC artwork was inherited in the initial import (`1b7cc79`) from the
+official Flipper Zero firmware repository. Each file is an exact historical
+firmware blob:
 
 - `DolphinMafia_115x62.png` and `DolphinNice_96x59.png` came from
   `assets/icons/iButton/`.

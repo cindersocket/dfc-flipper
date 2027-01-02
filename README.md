@@ -241,8 +241,8 @@ Flipper firmware/SDK code is separately licensed under GPL v3, with component
 exceptions. Copied or adapted Flipper code and artwork retain their upstream
 licenses and attribution. This application's license does not relicense SDK
 components, artwork, logos, or trademarks. The inherited artwork in `images/`
-comes from the official Flipper Zero firmware repository and remains under its
-GPL v3 license.
+and `icon_sources/` comes from the official Flipper Zero firmware repository
+and remains under its GPL v3 license.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for component notices and
 upstream sources. Distribute the applicable license texts, notices, and

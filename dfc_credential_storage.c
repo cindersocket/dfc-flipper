@@ -16,6 +16,7 @@
 // A binary file is held in memory as a whole; text is streamed line-by-line.
 #define DFC_CREDENTIAL_MAX_SIZE      (16u * 1024u)
 #define DFC_TEXT_CREDENTIAL_MAX_SIZE (64u * 1024u)
+#define DFC_ASSET_MAX_SIZE           1024u
 // First probe uses a small stack buffer (covers .dfcb and normal .dfc files);
 // files with long leading comments escalate to heap buffers.
 #define DFC_PROBE_STACK_SIZE         128u
@@ -36,6 +37,38 @@ void dfc_credential_storage_show_error(const char* message) {
 
 FuriString* dfc_credential_storage_load_path(void) {
     return store.load_path;
+}
+
+Storage* dfc_credential_storage_handle(void) {
+    return store.storage;
+}
+
+uint8_t* dfc_asset_read(const char* rel_path, size_t head_pad, size_t tail_pad, size_t* out_size) {
+    char path[64];
+    const int written =
+        snprintf(path, sizeof(path), "%s/%s", STORAGE_APP_ASSETS_PATH_PREFIX, rel_path);
+    if(written <= 0 || (size_t)written >= sizeof(path)) return NULL;
+    File* file = storage_file_alloc(store.storage);
+    uint8_t* data = NULL;
+    if(storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        const uint64_t file_size = storage_file_size(file);
+        if(file_size > 0 && file_size <= DFC_ASSET_MAX_SIZE) {
+            const size_t size = (size_t)file_size;
+            data = dfc_try_alloc(head_pad + size + tail_pad);
+            if(data) {
+                if(storage_file_read(file, data + head_pad, size) == size) {
+                    if(tail_pad) memset(data + head_pad + size, 0, tail_pad);
+                    if(out_size) *out_size = size;
+                } else {
+                    free(data);
+                    data = NULL;
+                }
+            }
+        }
+    }
+    storage_file_close(file);
+    storage_file_free(file);
+    return data;
 }
 
 bool dfc_credential_storage_last_save_was_binary(void) {
@@ -60,7 +93,9 @@ void dfc_credential_storage_deinit(void) {
 
 // ------------------------------------------------------------------ reading ---
 
-static DfcLoadStatus probe(File* file, DfcFileInfo* info) {
+// Keep probe()'s 128 B stack buffer out of dfc_credential_storage_read()'s
+// frame so it is popped before import_text() loads and executes text plugins.
+static __attribute__((noinline)) DfcLoadStatus probe(File* file, DfcFileInfo* info) {
     uint8_t initial[DFC_PROBE_STACK_SIZE];
     DfcModelStatus status = DfcModelCapacity;
     for(size_t size = sizeof(initial); status == DfcModelCapacity && size <= DFC_PROBE_MAX_SIZE;

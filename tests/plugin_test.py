@@ -7,10 +7,12 @@ A card runs with the codec and the engine of one build in one program.
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 
 from app_build import HOST, ROOT, apps, build, codec_of
 from probe_dfcb import Session, exchange, framed
@@ -68,7 +70,7 @@ class BuildTests(unittest.TestCase):
 
     def test_device_manifest_enables_unity_and_optimizations(self):
         device = self._device_apps()
-        self.assertLessEqual(device["dfc"].stack_size, 5 * 1024)
+        self.assertLessEqual(device["dfc"].stack_size, 4 * 1024)
 
         for name, app in device.items():
             if name == "dfc":
@@ -118,6 +120,144 @@ class BuildTests(unittest.TestCase):
         heading_match = re.search(r"^v(\d+\.\d+(?:\.\d+)?):$", changelog, re.MULTILINE)
         self.assertIsNotNone(heading_match, "CHANGELOG.md must contain a versioned heading")
         self.assertEqual(heading_match.group(1), version)
+
+    @staticmethod
+    def _png_to_xbm(path: Path):
+        raw = path.read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"not a PNG: {path}"
+        pos = 8
+        idat = bytearray()
+        palette = None
+        w = h = bd = ct = 0
+        while pos < len(raw):
+            ln, typ = struct.unpack(">I4s", raw[pos : pos + 8])
+            chunk = raw[pos + 8 : pos + 8 + ln]
+            pos += 12 + ln
+            if typ == b"IHDR":
+                w, h, bd, ct, comp, flt, inter = struct.unpack(">IIBBBBB", chunk)
+                assert comp == 0 and flt == 0 and inter == 0
+            elif typ == b"PLTE":
+                palette = [tuple(chunk[i : i + 3]) for i in range(0, len(chunk), 3)]
+            elif typ == b"IDAT":
+                idat.extend(chunk)
+            elif typ == b"IEND":
+                break
+        data = zlib.decompress(bytes(idat))
+        if ct == 0 and bd == 1:
+            row_bytes, bpp = (w + 7) // 8, 1
+        elif ct == 2 and bd == 8:
+            row_bytes, bpp = w * 3, 3
+        elif ct == 3 and bd == 8:
+            row_bytes, bpp = w, 1
+        else:
+            raise AssertionError(f"unsupported PNG mode ct={ct} bd={bd} in {path}")
+        prev = bytearray(row_bytes)
+        rows = []
+        idx = 0
+        for _ in range(h):
+            ftype = data[idx]
+            idx += 1
+            row = bytearray(data[idx : idx + row_bytes])
+            idx += row_bytes
+            for i in range(row_bytes):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                if ftype == 1:
+                    row[i] = (row[i] + a) & 0xFF
+                elif ftype == 2:
+                    row[i] = (row[i] + b) & 0xFF
+                elif ftype == 3:
+                    row[i] = (row[i] + ((a + b) >> 1)) & 0xFF
+                elif ftype == 4:
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                    row[i] = (row[i] + pr) & 0xFF
+            rows.append(row)
+            prev = row
+        xbm_row = (w + 7) // 8
+        out = bytearray(xbm_row * h)
+        for y, row in enumerate(rows):
+            for x in range(w):
+                if ct == 0 and bd == 1:
+                    is_black = ((row[x >> 3] >> (7 - (x & 7))) & 1) == 0
+                elif ct == 2 and bd == 8:
+                    is_black = (row[3 * x] * 299 + row[3 * x + 1] * 587 + row[3 * x + 2] * 114) < 128000
+                else:
+                    r, g, b = palette[row[x]]
+                    is_black = (r * 299 + g * 587 + b * 114) < 128000
+                if is_black:
+                    out[y * xbm_row + (x >> 3)] |= 1 << (x & 7)
+        return w, h, bytes(out)
+
+    @staticmethod
+    def _decode_ficon_frame(frame: bytes) -> bytes:
+        if frame[0] == 0:
+            return frame[1:]
+        assert frame[0] == 1 and frame[1] == 0
+        enc_len = frame[2] | (frame[3] << 8)
+        assert len(frame) == 4 + enc_len
+        src = frame[4:]
+        bitpos = 0
+        total_bits = len(src) * 8
+
+        def get_bits(n):
+            nonlocal bitpos
+            if bitpos + n > total_bits:
+                return None
+            val = 0
+            for _ in range(n):
+                val = (val << 1) | ((src[bitpos >> 3] >> (7 - (bitpos & 7))) & 1)
+                bitpos += 1
+            return val
+
+        win = bytearray(256)
+        head = 0
+        out = bytearray()
+        while bitpos < total_bits:
+            tag = get_bits(1)
+            if tag is None:
+                break
+            if tag == 1:
+                byte = get_bits(8)
+                if byte is None:
+                    break
+                win[head & 0xFF] = byte
+                head += 1
+                out.append(byte)
+            else:
+                idx = get_bits(8)
+                cnt = get_bits(4)
+                if idx is None or cnt is None:
+                    break
+                dist = idx + 1
+                for _ in range(cnt + 1):
+                    byte = win[(head - dist) & 0xFF]
+                    win[head & 0xFF] = byte
+                    head += 1
+                    out.append(byte)
+        return bytes(out)
+
+    def test_icons_match_sources(self):
+        # Only the 10px file-browser glyphs stay baked into permanent dfc.fap .rodata.
+        baked = sorted(p.name for p in (ROOT / "images").glob("*.png"))
+        self.assertEqual(baked, ["Binary_10px.png", "Nfc_10px.png"])
+
+        sources = sorted((ROOT / "icon_sources").glob("*.png"))
+        compiled = sorted((ROOT / "files/icons").glob("*.ficon"))
+        self.assertEqual([p.stem for p in sources], [p.stem for p in compiled])
+        self.assertGreaterEqual(len(sources), 5)
+
+        for png_path, ficon_path in zip(sources, compiled):
+            with self.subTest(icon=png_path.stem):
+                pw, ph, expected_xbm = self._png_to_xbm(png_path)
+                raw = ficon_path.read_bytes()
+                self.assertGreater(len(raw), 4)
+                fw, fh = struct.unpack("<HH", raw[:4])
+                self.assertEqual((fw, fh), (pw, ph))
+                decoded = self._decode_ficon_frame(raw[4:])
+                self.assertEqual(decoded, expected_xbm)
 
 
 class PluginTests(unittest.TestCase):

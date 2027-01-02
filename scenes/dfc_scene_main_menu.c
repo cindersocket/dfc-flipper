@@ -53,7 +53,3 @@ bool dfc_scene_main_menu_on_event(void* context, SceneManagerEvent event) {
 
     return consumed;
 }
-
-void dfc_scene_main_menu_on_exit(void* context) {
-    dfc_submenu_leave(context);
-}

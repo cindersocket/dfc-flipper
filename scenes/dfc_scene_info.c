@@ -2,16 +2,7 @@
 
 void dfc_scene_info_on_enter(void* context) {
     Dfc* dfc = context;
-    Widget* widget = dfc_widget_take(dfc);
-    const DfcCardDescription* card = &dfc->card.description;
-    widget_add_string_element(widget, 64, 5, AlignCenter, AlignCenter, FontPrimary, "Info");
-    widget_add_string_element(widget, 64, 20, AlignCenter, AlignCenter, FontSecondary, card->uid);
-    widget_add_string_element(
-        widget, 64, 30, AlignCenter, AlignCenter, FontSecondary, card->summary[0]);
-    widget_add_string_element(
-        widget, 64, 40, AlignCenter, AlignCenter, FontSecondary, card->summary[1]);
-
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewWidget);
+    dfc_scene_card_description_show(dfc, dfc_widget_take(dfc), "Info");
 }
 
 bool dfc_scene_info_on_event(void* context, SceneManagerEvent event) {
@@ -26,8 +17,4 @@ bool dfc_scene_info_on_event(void* context, SceneManagerEvent event) {
         consumed = scene_manager_previous_scene(dfc->scene_manager);
     }
     return consumed;
-}
-
-void dfc_scene_info_on_exit(void* context) {
-    dfc_widget_leave(context);
 }

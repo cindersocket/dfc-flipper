@@ -9,6 +9,7 @@ typedef struct Loading Loading;
 typedef struct TextInput TextInput;
 typedef struct Widget Widget;
 typedef struct FileBrowser FileBrowser;
+typedef struct Icon Icon;
 
 typedef enum {
     AlignLeft,

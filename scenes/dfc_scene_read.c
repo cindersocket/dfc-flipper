@@ -1,33 +1,21 @@
 #include "../dfc_i.h"
 #include <dolphin/dolphin.h>
 
-#define TAG "DfcSceneRead"
-
 void dfc_scene_read_on_enter(void* context) {
     Dfc* dfc = context;
     dolphin_deed(DolphinDeedNfcRead);
 
-    // Setup view
-    Popup* popup = dfc->popup;
-    popup_set_header(popup, "Reading", 68, 30, AlignLeft, AlignTop);
-    popup_set_icon(popup, 0, 3, &I_RFIDDolphinReceive_97x61);
-
     // The open card says which application to read and holds its keys.
-    if(dfc_card_host_read(&dfc->card, dfc_card_notify, dfc) != DfcLoadOk) {
-        popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
-        popup_set_text(popup, "Could not start\nreader", 64, 42, AlignCenter, AlignTop);
-        popup_set_icon(popup, 0, 0, NULL);
-        view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
-        return;
-    }
-
-    dfc_blink_start(dfc);
-
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    const bool started = dfc_card_host_read(&dfc->card, dfc_card_notify, dfc) == DfcLoadOk;
+    dfc_scene_radio_enter(
+        dfc, "Reading", "icons/RFIDDolphinReceive_97x61.ficon", "Could not start\nreader", started);
 }
 
 // Ends the reader. The card is then what it read.
 static bool dfc_scene_read_finish(Dfc* dfc) {
+    // Release the scene icon before unloading the reader and loading the codec.
+    popup_reset(dfc->popup);
+    dfc_icon_unload(dfc);
     dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
     return dfc_card_host_describe(&dfc->card) == DfcLoadOk;
 }
@@ -55,10 +43,9 @@ bool dfc_scene_read_on_event(void* context, SceneManagerEvent event) {
 void dfc_scene_read_on_exit(void* context) {
     Dfc* dfc = context;
 
-    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
-
-    // Clear view
+    // Clear popup and release the icon (LIFO) before stopping radio & unloading plugin.
     popup_reset(dfc->popup);
-
+    dfc_icon_unload(dfc);
+    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
     dfc_blink_stop(dfc);
 }

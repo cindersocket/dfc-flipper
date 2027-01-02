@@ -37,7 +37,3 @@ bool dfc_scene_delete_on_event(void* context, SceneManagerEvent event) {
     }
     return consumed;
 }
-
-void dfc_scene_delete_on_exit(void* context) {
-    dfc_widget_leave(context);
-}

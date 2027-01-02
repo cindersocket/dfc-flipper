@@ -254,6 +254,10 @@ bool storage_file_exists(Storage* storage, const char* path) {
     return file != NULL;
 }
 
+Storage* dfc_credential_storage_handle(void) {
+    return NULL;
+}
+
 // Text files are the text plugins' business, which plugin_test.py runs.
 DfcLoadStatus dfc_credential_storage_read(
     const char* path,

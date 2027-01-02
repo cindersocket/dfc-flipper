@@ -5,24 +5,15 @@ void dfc_scene_emulate_on_enter(void* context) {
     Dfc* dfc = context;
     dolphin_deed(DolphinDeedNfcEmulate);
 
-    // Setup view
-    Popup* popup = dfc->popup;
-    popup_set_header(popup, "Emulating", 68, 30, AlignLeft, AlignTop);
-    popup_set_icon(popup, 0, 3, &I_RFIDDolphinSend_97x61);
-
     dfc_log_memory("before emulation");
-    if(dfc_card_host_start(&dfc->card, dfc_card_notify, dfc) != DfcLoadOk) {
-        popup_set_header(popup, "Out of memory", 64, 24, AlignCenter, AlignTop);
-        popup_set_text(popup, "Could not start\nemulation", 64, 42, AlignCenter, AlignTop);
-        popup_set_icon(popup, 0, 0, NULL);
-        view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
-        return;
-    }
-    dfc_log_memory("after emulation start");
-
-    dfc_blink_start(dfc);
-
-    view_dispatcher_switch_to_view(dfc->view_dispatcher, DfcViewPopup);
+    const bool started = dfc_card_host_start(&dfc->card, dfc_card_notify, dfc) == DfcLoadOk;
+    dfc_scene_radio_enter(
+        dfc,
+        "Emulating",
+        "icons/RFIDDolphinSend_97x61.ficon",
+        "Could not start\nemulation",
+        started);
+    if(started) dfc_log_memory("after emulation start");
 }
 
 bool dfc_scene_emulate_on_event(void* context, SceneManagerEvent event) {
@@ -59,13 +50,6 @@ bool dfc_scene_emulate_on_event(void* context, SceneManagerEvent event) {
 }
 
 void dfc_scene_emulate_on_exit(void* context) {
-    Dfc* dfc = context;
-
-    dfc_card_host_stop(&dfc->card, dfc->hardware_test_mode);
+    dfc_scene_read_on_exit(context);
     dfc_log_memory("after emulator stop");
-
-    // Clear view
-    popup_reset(dfc->popup);
-
-    dfc_blink_stop(dfc);
 }

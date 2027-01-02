@@ -26,7 +26,7 @@
 
 // Shown on the About screen. Keep DFC_VERSION in step with fap_version in
 // application.fam, and DFC_REPO_URL with fap_weburl (and the QR image, which is
-// generated from this URL: see images/RepoQr.png). On ufbt/fbt builds,
+// generated from this URL: see icon_sources/RepoQr.png). On ufbt/fbt builds,
 // FAP_VERSION is injected from application.fam; the fallback below is checked
 // against application.fam by tests/plugin_test.py and tests/check_fap_elf.py.
 #ifdef FAP_VERSION
@@ -68,6 +68,7 @@ typedef struct {
     TextInput* text_input;
     Widget* widget;
     FileBrowser* file_browser; // Only while the list of files is shown
+    Icon* icon; // Current on-demand scene icon loaded from files/icons/
 
     DfcCardHost card;
 
@@ -91,13 +92,16 @@ typedef enum {
     DfcViewFileBrowser,
 } DfcView;
 
-DFC_SHORT_CALL void dfc_text_store_set(Dfc* dfc, const char* text);
-
 DFC_SHORT_CALL void dfc_blink_start(Dfc* dfc);
 
 DFC_SHORT_CALL void dfc_blink_stop(Dfc* dfc);
 
 DFC_SHORT_CALL void dfc_log_memory(const char* stage);
+
+// On-demand scene icons loaded from files/icons/*.ficon so large bitmaps do not
+// sit in permanent dfc.fap .rodata while plugins load.
+DFC_SHORT_CALL const Icon* dfc_icon_load(Dfc* dfc, const char* rel_path);
+DFC_SHORT_CALL void dfc_icon_unload(Dfc* dfc);
 
 // Loads a file and opens its card. On failure `message`, when given, receives the
 // reason for the user.
@@ -112,11 +116,28 @@ DFC_SHORT_CALL bool dfc_save_card(Dfc* dfc, const char* name);
 DFC_SHORT_CALL void dfc_detach_lazy_view(Dfc* dfc, DfcView view);
 DFC_SHORT_CALL void dfc_show_status(Dfc* dfc, const char* title);
 DFC_SHORT_CALL Submenu* dfc_submenu_take(Dfc* dfc);
-DFC_SHORT_CALL void dfc_submenu_leave(Dfc* dfc);
+DFC_SHORT_CALL void dfc_submenu_leave(void* context);
 DFC_SHORT_CALL Widget* dfc_widget_take(Dfc* dfc);
-DFC_SHORT_CALL void dfc_widget_leave(Dfc* dfc);
+DFC_SHORT_CALL void dfc_widget_leave(void* context);
 DFC_SHORT_CALL TextInput* dfc_text_input_take(Dfc* dfc);
 DFC_SHORT_CALL void dfc_text_input_leave(Dfc* dfc);
+
+// Shared scene presentation and lifecycle helpers.
+DFC_SHORT_CALL void dfc_scene_radio_enter(
+    Dfc* dfc,
+    const char* title,
+    const char* icon_asset,
+    const char* fail_text,
+    bool started);
+DFC_SHORT_CALL void dfc_scene_card_description_show(Dfc* dfc, Widget* widget, const char* title);
+DFC_SHORT_CALL void dfc_show_timed_popup(
+    Dfc* dfc,
+    const char* header,
+    uint8_t hx,
+    uint8_t hy,
+    const char* icon_asset,
+    uint8_t ix,
+    uint8_t iy);
 
 // Shared view callbacks used across scenes to avoid duplicate trampolines.
 void dfc_submenu_callback(void* context, uint32_t index);

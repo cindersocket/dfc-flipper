@@ -7,18 +7,13 @@
 
 #include <stdio.h>
 
+#include "dfc_credential_storage.h"
+
 #define TAG "DfcPlugin"
 
 void dfc_plugin_close(DfcPlugin* plugin) {
     if(plugin->manager) plugin_manager_free(plugin->manager);
     *plugin = (DfcPlugin){0};
-}
-
-static bool plugin_exists(const char* path) {
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    const bool exists = storage_file_exists(storage, path);
-    furi_record_close(RECORD_STORAGE);
-    return exists;
 }
 
 DfcLoadStatus
@@ -29,7 +24,7 @@ DfcLoadStatus
         snprintf(path, sizeof(path), "%s/%s.fal", APP_ASSETS_PATH("plugins"), name);
     if(written <= 0 || (size_t)written >= sizeof(path)) return DfcLoadPluginMissing;
     DfcLoadStatus status = DfcLoadPluginMissing;
-    if(plugin_exists(path)) {
+    if(storage_file_exists(dfc_credential_storage_handle(), path)) {
         plugin->manager = plugin_manager_alloc(id, version, firmware_api_interface);
         const PluginManagerError error = plugin_manager_load_single(plugin->manager, path);
         if(error == PluginManagerErrorNone) {

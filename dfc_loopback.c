@@ -197,10 +197,8 @@ static DfcLoopbackStatus host_save(void* context, const char* path, bool force) 
     const bool text = dfc_path_has_extension(path, DFC_APP_EXTENSION);
     if(!text && !dfc_path_has_extension(path, DFC_BINARY_EXTENSION)) return DfcLoopbackUsage;
     if(strncmp(path, "/ext/", 5) != 0 || strstr(path, "/../")) return DfcLoopbackUsage;
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    const bool exists = storage_file_exists(storage, path);
-    furi_record_close(RECORD_STORAGE);
-    if(exists && !force) return DfcLoopbackExists;
+    if(!force && storage_file_exists(dfc_credential_storage_handle(), path))
+        return DfcLoopbackExists;
 
     uint8_t* data;
     size_t length;

@@ -84,8 +84,14 @@ uint32_t scene_manager_get_scene_state(const SceneManager* manager, uint32_t sce
 Submenu* dfc_submenu_take(Dfc* dfc) {
     return dfc->submenu;
 }
-void dfc_submenu_leave(Dfc* dfc) {
+void dfc_submenu_leave(void* context) {
+    Dfc* dfc = context;
     submenu_reset(dfc->submenu);
+}
+void dfc_scene_submenu_popup_on_exit(void* context) {
+    Dfc* dfc = context;
+    dfc_submenu_leave(dfc);
+    popup_reset(dfc->popup);
 }
 void dfc_submenu_callback(void* context, uint32_t index) {
     Dfc* dfc = context;
@@ -120,15 +126,15 @@ typedef struct {
 static const Scene main_menu = {
     dfc_scene_main_menu_on_enter,
     dfc_scene_main_menu_on_event,
-    dfc_scene_main_menu_on_exit};
+    dfc_submenu_leave};
 static const Scene types = {
     dfc_scene_blank_card_on_enter,
     dfc_scene_blank_card_on_event,
-    dfc_scene_blank_card_on_exit};
+    dfc_scene_submenu_popup_on_exit};
 static const Scene card = {
     dfc_scene_saved_menu_on_enter,
     dfc_scene_saved_menu_on_event,
-    dfc_scene_saved_menu_on_exit};
+    dfc_submenu_leave};
 
 static bool offers(const char* label) {
     for(size_t i = 0; i < ui.count; i++)
