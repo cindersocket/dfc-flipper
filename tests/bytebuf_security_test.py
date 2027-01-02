@@ -31,8 +31,28 @@ int main(void) {
 
     DfcByteBuf* buffer = dfc_bytebuf_alloc(DFC_BYTEBUF_MAX);
     assert(buffer != NULL);
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+    assert(!dfc_bytebuf_overflowed(buffer));
+#endif
 
+    // Filling the buffer to its exact capacity must not flag overflow; one byte
+    // past capacity must set the flag, and reset must clear it.
+    uint8_t full[DFC_BYTEBUF_MAX];
+    for(size_t i = 0; i < sizeof(full); i++) full[i] = (uint8_t)i;
+    dfc_bytebuf_append_bytes(buffer, full, sizeof(full));
+    assert(buffer->size_bytes == DFC_BYTEBUF_MAX);
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+    assert(!dfc_bytebuf_overflowed(buffer));
+#endif
     const uint8_t value = 0xA5;
+    dfc_bytebuf_append_byte(buffer, value);
+    assert(buffer->size_bytes == DFC_BYTEBUF_MAX);
+#ifdef DFC_BYTEBUF_TRACKS_OVERFLOW
+    assert(dfc_bytebuf_overflowed(buffer));
+    dfc_bytebuf_reset(buffer);
+    assert(!dfc_bytebuf_overflowed(buffer));
+#endif
+
     buffer->size_bytes = SIZE_MAX;
     dfc_bytebuf_append_bytes(buffer, &value, 1);
     assert(buffer->size_bytes == SIZE_MAX);

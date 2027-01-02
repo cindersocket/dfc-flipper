@@ -252,7 +252,8 @@ bool dfc_back_event_callback(void* context) {
 }
 
 Dfc* dfc_alloc(bool loopback) {
-    Dfc* dfc = malloc(sizeof(Dfc));
+    Dfc* dfc = dfc_try_alloc(sizeof(Dfc));
+    if(!dfc) return NULL;
     memset(dfc, 0, sizeof(Dfc));
 
     dfc->view_dispatcher = view_dispatcher_alloc();
@@ -355,6 +356,7 @@ int32_t dfc_app(void* p) {
 #endif
     dfc_log_memory("before app alloc");
     Dfc* dfc = dfc_alloc(loopback);
+    if(!dfc) return -1;
     dfc_log_memory("after app alloc");
 
 #if DFC_ENABLE_LOOPBACK

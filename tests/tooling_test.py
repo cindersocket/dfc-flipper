@@ -275,5 +275,48 @@ class CheckFapElfTests(unittest.TestCase):
             self.assertTrue(any("would emit ARM BLX" in e for e in errors), errors)
 
 
+class CheckCryptoPinTests(unittest.TestCase):
+    @staticmethod
+    def _load_checker():
+        spec = importlib.util.spec_from_file_location(
+            "check_crypto_pin", ROOT / "tests/check_crypto_pin.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def test_pinned_submodules_pass_pin_check(self):
+        checker = self._load_checker()
+        errors = checker.verify_pins(ROOT / "lib/dfc-core", ROOT / "lib/tiny-crypto-c")
+        self.assertEqual(errors, [])
+
+    def test_rejects_downgraded_or_incomplete_crypto(self):
+        checker = self._load_checker()
+        with tempfile.TemporaryDirectory(prefix="dfc-pin-") as tmp:
+            core = Path(tmp) / "core"
+            crypto = Path(tmp) / "crypto"
+            core.mkdir()
+            (crypto / "src/tiny_crypto").mkdir(parents=True)
+            (core / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "version": "2.3.0",
+                        "plugins": {"p": {"tiny_crypto_sources": ["src/crc.c"]}},
+                    }
+                )
+            )
+            (crypto / "src/tiny_crypto/common.h").write_text(
+                "#define TC_VERSION_MAJOR 2\n"
+                "#define TC_VERSION_MINOR 0\n"
+                "#define TC_VERSION_PATCH 0\n"
+            )
+            errors = checker.verify_pins(core, crypto)
+            self.assertTrue(any("tiny-crypto-c version" in e for e in errors), errors)
+            self.assertTrue(any("src/crc.c" in e for e in errors), errors)
+            self.assertTrue(any("config_aes.h" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()
